@@ -4,6 +4,7 @@
 > **Scope:** the existing `/api` application and the clients that are meant to consume it. This document records **what exists today**, not what SBMS requires. Requirements live in [`SBMS-REQUIREMENTS-EXTRACT.md`](./SBMS-REQUIREMENTS-EXTRACT.md); the difference between the two is analysed in `GAP-ANALYSIS.md`.
 > **Method:** direct inspection of every file under `api/src`, `package.json`, `tsconfig.json`, `jest.config.js`, `eslint.config.mjs`, `ecosystem.config.js`, `.env.example`, `.gitignore`, and a read-only scan of `admin/`, `web/`, `mobile/`, `landing/`, and `SRS/`.
 > **Date:** 2026-12-01
+> **Update 2026-12-01:** the conflicts in this audit are now resolved by product-owner decisions. See [`DECISIONS.md`](./DECISIONS.md): ADR-001 (Express/MySQL/Socket.IO), ADR-002 (API-only clients, Supabase removed), ADR-004 (legacy surface frozen).
 
 ---
 
@@ -17,7 +18,7 @@ The five most important facts for the SBMS programme:
 2. **The four client applications are also not SBMS.** `admin/` and `web/` are React/Vite e-commerce/pharmacy portals that talk **directly to Supabase**; `mobile/` is a Flutter pharmacy storefront; `landing/` is a Vue pharmacy marketing site. None of them call `/api` today (`admin/src/services/api.js` is explicitly `baseURL: 'DEPRECATED'`).
 3. **There is no migration history and no test suite.** No `migrations/` directory exists, `jest.config.js` is configured but there are zero test files, and production has `synchronize: false` with nothing else able to create the schema.
 4. **Authentication is a development stub.** Login is a fixed OTP (`123456`) accepted unconditionally; there is no password login, no refresh token, no revocation, no lockout, and a single `role` enum column with four property-management roles.
-5. **The PDF stack and the template stack conflict.** The PDF mandates NestJS + PostgreSQL/PostGIS + Redis + Socket.IO. The template is Express + MySQL and has no queue, no websocket, no spatial types, and no transactions. `OQ-03` records the instruction to preserve the template stack and implement the PDF's **feature semantics** on it.
+5. **The PDF stack and the template stack conflict — resolved.** The PDF mandates NestJS + PostgreSQL/PostGIS + Redis + Socket.IO; the template is Express + MySQL with no queue, websocket, spatial types, or transactions. **ADR-001** fixes the final stack as Express + MySQL + Socket.IO and requires PDF feature semantics to be delivered with equivalent mechanisms. **ADR-002** removes Supabase from every client and makes `/api` the only data boundary.
 
 **Conclusion:** the reusable value in `/api` is its *shape* — the layering, middleware pipeline, response envelope, logging, env handling, notification adapters, and upload adapter. The *domain* must be built new. Nothing in the current schema should be treated as an SBMS foundation.
 
@@ -653,9 +654,9 @@ Risks: every API instance runs the same cron (duplicate work), there is no distr
 
 ---
 
-## 17. Legacy Surface Disposition (decision required)
+## 17. Legacy Surface Disposition (resolved: ADR-004)
 
-The mission says not to delete endpoints still referenced by frontends unless consumers are updated in the same change set. The scan shows **no in-repo frontend references** to the property endpoints, but a deployed consumer may exist. Proposed disposition, to be confirmed before Phase 2:
+The mission says not to delete endpoints still referenced by frontends unless consumers are updated in the same change set. The scan shows **no in-repo frontend references** to the property endpoints, but a deployed consumer may exist. **Resolved by ADR-004:** freeze the legacy surface behind `LEGACY_PM_ENABLED=false`, keep it for one flag-off release, then delete with approval.
 
 | Legacy area | Proposal | Rationale |
 |---|---|---|
@@ -706,7 +707,7 @@ Recorded as **CQ-01** (current-state question) rather than an `OQ`, because it i
 | CS-01 | No migrations; production cannot create schema | **Blocker** | Add migration tooling, scripts, and a baseline; remove `**/migrations/**` from `.gitignore` |
 | CS-02 | Hardcoded JWT secret in `ecosystem.config.js` | **Blocker** | Remove; require env; rotate any deployed secret |
 | CS-03 | Fixed OTP `123456` accepted unconditionally | **Blocker** | Delete the bypass before any shared environment |
-| CS-04 | PDF stack (NestJS/PostgreSQL/PostGIS/Redis/Socket.IO) vs template stack (Express/MySQL) | **High** | Execute under `OQ-03`; design MySQL equivalents for spatial queries and overlap control; record any hard limits |
+| CS-04 | PDF stack vs template stack | **Resolved** | **ADR-001:** Express + MySQL + Socket.IO; MySQL spatial/index and locked-transaction equivalents; DB-backed jobs instead of Redis |
 | CS-05 | No transactions anywhere | **High** | Introduce a unit-of-work pattern before booking/payment work |
 | CS-06 | No test harness | **High** | Establish DB-backed integration harness before first endpoint |
 | CS-07 | Single-role enum vs PDF multi-role + normalized RBAC | **High** | Replace with `roles`/`permissions`/`role_permissions`/`user_roles` (`OQ-02`) |
@@ -718,7 +719,7 @@ Recorded as **CQ-01** (current-state question) rather than an `OQ`, because it i
 | CS-13 | Legacy property routes may have external consumers | **Medium** | Resolve CQ-01; deprecate, don't delete |
 | CS-14 | `typeCleanupHandler` mutates payloads | **Medium** | Remove or restrict to non-domain fields |
 | CS-15 | No observability beyond logs (no metrics/tracing) | **Medium** | Add request metrics and job metrics with the worker work |
-| CS-16 | Frontends are a different product and different schema | **High (Phase 5)** | Plan a rebuild; do not infer SBMS requirements from them |
+| CS-16 | Frontends are a different product and different schema | **Resolved (Phase 5)** | **ADR-002:** rebuild against `/api`, remove Supabase, no direct DB access; see `GAP-ANALYSIS.md` §6 |
 | CS-17 | Blanket `*.sql` ignore | **Low** | Decide where seeds/reference SQL live and track them |
 
 ---

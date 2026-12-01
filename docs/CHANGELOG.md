@@ -4,6 +4,24 @@ All Phase 1 design documents for the ServiceBook Management System backend.
 This changelog tracks documentation only; application changes are tracked through
 the `[SBMS][Phase N][step]` commit convention in the repository history.
 
+## 2026-12-01 — Phase 1, Step 1.3
+
+- Added `GAP-ANALYSIS.md`.
+  - Mapped all 85 FRs to current state, gap, action, and build wave: 74 BUILD, 5 ADAPT, 5 REPLACE, 1 DEFER.
+  - Mapped all 22 NFRs with status: 13 GAP, 3 PARTIAL, 3 CLIENT, 3 OPS.
+  - Recorded 16 cross-cutting infrastructure gaps (migrations, transactions, spatial, realtime, jobs, private storage, tests, contract, config, observability, CI, seeds, overlap control, `utf8mb4`, money, legacy isolation).
+  - Scoped Supabase removal per client (admin 23 files, web 29, mobile 53) with replace-then-delete sequencing and CI guardrails.
+  - Resolved `CQ-01` as a frozen legacy surface, not deletion.
+  - Defined build waves W0–W6 with dependency rationale and exit criteria.
+- Added `DECISIONS.md` with ADR-001…ADR-005:
+  - ADR-001 Express 5 + TypeScript + TypeORM + MySQL + Socket.IO; PDF stack ignored.
+  - ADR-002 `/api` is the only client data boundary; Supabase removed.
+  - ADR-003 normalized RBAC with 7 canonical roles.
+  - ADR-004 legacy property surface frozen behind `LEGACY_PM_ENABLED`.
+  - ADR-005 money as integer minor units.
+- Updated `SBMS-REQUIREMENTS-EXTRACT.md` `OQ-03` to record the product-owner resolution.
+- Updated `CURRENT-STATE.md` to mark CS-04, CS-16, and the legacy disposition as resolved.
+
 ## 2026-12-01 — Phase 1, Step 1.2
 
 - Added `CURRENT-STATE.md`.
