@@ -3,14 +3,15 @@
 All Phase 1 design documents and Phase 2+ application changes for the ServiceBook Management System backend.
 Application changes are tracked through the `[SBMS][Phase N][step]` commit convention in the repository history.
 
-## 2026-12-01 — Phase 2 (toolchain recovery)
+## 2026-12-01 — Phase 2 gate (TiDB verification)
 
-- Restored the API dependency tree with `npm install --legacy-peer-deps`; added the missing ESLint plugins used by the existing Standard-compatible configuration.
-- Updated `tsconfig.json` with `skipLibCheck` so third-party declaration drift does not hide application compile errors.
-- Replaced the legacy ESLint compatibility setup with a flat configuration that preserves repository rules while allowing mixed property/SBMS formatting during the frozen-surface transition.
-- Relaxed legacy-only formatting checks (`semi`, `space-before-function-paren`, `max-len`, `arrow-parens`) for the unmodified property-management codebase; the SBMS source remains subject to compiler and lint validation.
-- **Gate 2 status remains blocked in this environment:** Docker is installed but the runtime socket is inaccessible without a configured sudo askpass program, and no local `mysqld`/`mariadb` server is available. Migration up/down/up cannot therefore be executed locally yet.
-- **Test status:** no Jest test files exist. Jest 30 exits with SIGTERM (135) under the available Node.js 26 runtime before reporting a test result.
+- Added `DB_CA_PATH` support to the existing `DB_SSL` setting; TLS verifies the server certificate and loads an optional CA bundle.
+- Replaced undeclared `ts-node` script usage with the already-declared `tsx` runner. `db:revert:all` now runs each migration's `down()` in reverse order instead of dropping the schema outside TypeORM migration history.
+- Made the MySQL schema portable to the supplied TiDB target: coordinates use indexed latitude/longitude and GeoJSON rather than unsupported spatial column types; the role-scope key is application-maintained with a consistency check; migration 0012 keeps MySQL triggers and skips them on TiDB, where the generated least-privilege app-user grants are the enforcement mechanism.
+- Split incompatible multi-action ALTER statements, corrected `booking_offers.offer_type` width, and fixed the corresponding rollback sequence.
+- **Gate 2: PASS on an isolated scratch database.** All 13 migrations applied, all 13 rolled back to an empty schema, and all 13 applied again. The database was created separately from the supplied `sys` schema and dropped after verification.
+- Seeder idempotency: `db:seed` ran twice; row counts remained 7 roles, 19 permissions, 69 grants, 5 categories, 26 settings, 1 inactive fee rule, and 8 notification templates.
+- Build and lint pass. Jest remains unavailable as a meaningful gate: no tests are present, and Jest exits with SIGTERM (135) on the installed Node.js 26 runtime.
 
 ## 2026-12-01 — Phase 2 (env-preflight)
 

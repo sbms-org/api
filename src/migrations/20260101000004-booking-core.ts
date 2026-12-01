@@ -58,7 +58,6 @@ export class BookingCore20260101000004 implements MigrationInterface {
                                        CASE WHEN \`status\` IN ('requested','offered','confirmed','on_the_way','arrived','in_progress','disputed')
                                        THEN 1 ELSE 0 END
                                      ) STORED,
-        \`location\`                 POINT        NULL COMMENT 'SRID 4326 — null for remote',
         \`lat\`                      DECIMAL(10,7) NULL,
         \`lng\`                      DECIMAL(10,7) NULL,
         \`landmark\`                 VARCHAR(200) NULL,
@@ -133,7 +132,7 @@ export class BookingCore20260101000004 implements MigrationInterface {
         \`provider_user_id\`     CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NULL COMMENT 'alias for created_by',
         \`client_id\`            CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NULL,
         \`service_id\`           CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NULL,
-        \`offer_type\`           VARCHAR(12)  NOT NULL DEFAULT 'provider_quote',
+        \`offer_type\`           VARCHAR(16)  NOT NULL DEFAULT 'provider_quote',
         \`amount_minor\`         BIGINT       NOT NULL DEFAULT 0,
         \`price_minor\`          BIGINT       NULL COMMENT 'alias',
         \`currency\`             CHAR(3)      NOT NULL DEFAULT 'ETB',
@@ -186,7 +185,6 @@ export class BookingCore20260101000004 implements MigrationInterface {
         \`round\`           TINYINT UNSIGNED NOT NULL DEFAULT 1,
         \`proposed_by\`     CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
         \`meeting_place_id\` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NULL,
-        \`point\`           POINT        NULL COMMENT 'SRID 4326',
         \`lat\`             DECIMAL(10,7) NULL,
         \`lng\`             DECIMAL(10,7) NULL,
         \`note\`            VARCHAR(500) NULL,

@@ -48,9 +48,9 @@
 | Lower-case names | `lower_case_table_names=0` (Linux default). Table names are already `snake_case`. |
 | Packet size | `max_allowed_packet` at least 64 MB for media metadata and JSON payloads |
 | Lock waits | `innodb_lock_wait_timeout=10` for request transactions; migration sessions may raise it explicitly |
-| Spatial | Native `POINT`/`POLYGON` with `SRID 4326`; no PostGIS, no extension |
+| Coordinates | Decimal latitude/longitude with B-tree bounding-box indexes; GeoJSON for provider polygon areas |
 
-Why 8.0.17: enforced `CHECK` constraints (8.0.16), SRID-restricted spatial columns, `SKIP LOCKED`, and `utf8mb4_0900_ai_ci`. Older 8.0 releases are rejected at boot.
+The deployment target may be MySQL 8 or a tested MySQL-compatible managed engine. The compatibility baseline is enforced checks, `SKIP LOCKED`, generated columns where supported, and the declared collation. The TiDB-specific path is verified separately; unsupported features must use the documented fallback rather than silently dropping behavior.
 
 ### 2.2 Runtime
 
@@ -69,14 +69,14 @@ Three roles are required. Passwords are generated per environment and stored in 
 
 | User | Purpose | Privileges |
 |---|---|---|
-| `sbms_owner` | Schema owner, migration runner, trigger creator | `ALL` on `sbms.*`, including `CREATE`, `ALTER`, `DROP`, `INDEX`, `REFERENCES`, `TRIGGER`, and `GRANT OPTION` only if the DBA delegates user creation |
-| `sbms_migrator` | Optional least-privilege migration account | DDL and DML on `sbms.*`, including `TRIGGER` and `REFERENCES`; no `GRANT OPTION`; used by the deployment job. If used for `0012`, its account must be retained as the trigger definer, or run `0012` as `sbms_owner`. |
+| `sbms_owner` | Schema owner, migration runner, trigger creator on MySQL | `ALL` on `sbms.*`, including `CREATE`, `ALTER`, `DROP`, `INDEX`, `REFERENCES`, `TRIGGER`, and `GRANT OPTION` only if the DBA delegates user creation |
+| `sbms_migrator` | Optional least-privilege migration account | DDL and DML on `sbms.*`; no `GRANT OPTION`; used by the deployment job. MySQL trigger privileges are needed for `0012`; TiDB skips trigger creation. |
 | `sbms_app` | Runtime API and worker | `SELECT`, `INSERT` on every table; `UPDATE`, `DELETE` only on tables that are not append-only; no DDL, no `GRANT` |
 | `sbms_backup` | Backup/restore and archive job | `SELECT`, `LOCK TABLES`, `SHOW VIEW`, `EVENT`, `TRIGGER` as required by the backup tool; no application writes |
 
 The append-only tables are `consent_records`, `booking_status_history`, `ledger_entries`, `activity_events`, and `moderation_actions` (SCHEMA §17). The runtime user must not hold `UPDATE` or `DELETE` on them.
 
-**Privilege script, not a migration.** MySQL cannot reliably subtract a table privilege from a database-wide grant. The deployment therefore grants `SELECT, INSERT` on `sbms.*`, then grants `UPDATE, DELETE` table-by-table on every non-protected table, generated from `information_schema.tables` by `db/grants/app-privileges.sql`. This script is re-run after any migration that adds a table. Migration `0012` creates the triggers; the DBA applies the privilege script. Keeping `GRANT` out of migrations avoids embedding credentials and avoids requiring `GRANT OPTION` in the migration account.
+**Privilege script, not a migration.** The DBA runs `npm run db:privileges`, which prints SQL from `src/db/privileges.ts`: it grants `SELECT, INSERT` on all tables and `UPDATE, DELETE` per non-protected table. Re-run it after any migration adding a table. The app user must not have broad `UPDATE`/`DELETE` grants. Migration `0012` creates trigger defence in depth on MySQL; TiDB does not support triggers, so the grants are its enforcement mechanism. Keeping `GRANT` out of migrations avoids embedding credentials and avoids requiring `GRANT OPTION` in the migration account.
 
 Verification (must return zero rows):
 
@@ -216,7 +216,7 @@ The API's readiness check calls `dataSource.showMigrations()` and fails readines
 
 | Rule | Reason |
 |---|---|
-| Use raw SQL for DDL in migrations, with TypeORM entities mapping the result | Exact types, check names, generated columns, spatial SRIDs, partitions, and index names are not reliably preserved by the schema builder. Migrations are the authority; entities are a mapping. |
+| Use raw SQL for DDL in migrations, with TypeORM entities mapping the result | Exact types, check names, generated columns, partitions, and index names are not reliably preserved by the schema builder. Migrations are the authority; entities are a mapping. |
 | Use `queryRunner.query()` with parameter placeholders for any DML | Avoids injection and keeps seed values explicit |
 | `migrationsTransactionMode: 'each'` | DML seeds roll back cleanly; DDL is implicitly committed by MySQL, so the plan does not pretend DDL is transactional |
 | Keep each migration small enough to repair by hand | MySQL DDL cannot be rolled back; a partially applied migration is diagnosed from `SHOW CREATE TABLE` and completed or dropped |
@@ -235,8 +235,8 @@ The API's readiness check calls `dataSource.showMigrations()` and fails readines
 - Every state column: `VARCHAR(n)` plus a named `CHECK`; no native `ENUM` except the fixed three-mode `SET` on `services.modes_allowed`.
 - Every money column: `BIGINT` with a `_minor` suffix; every rate: `INT` with `_bps`; no `DECIMAL`/`DOUBLE`/`FLOAT` money.
 - Every FK: same type and collation as the parent PK; named `fk_<table>_<column>`; indexed.
-- Every generated column is `STORED` and documented: `bookings.active_hold`, `bookings.total_minor`, `user_roles.scope_key`, `location_shares.active_key`.
-- Spatial columns: `POINT SRID 4326` or `POLYGON SRID 4326`; `SPATIAL INDEX` only on `NOT NULL` columns.
+- Generated columns are documented: `bookings.active_hold`, `bookings.total_minor`, and `location_shares.active_key`. `user_roles.scope_key` is materialized by role-grant writes and checked against `company_id`.
+- Geographic coordinates use decimal latitude/longitude with ordinary indexes; provider polygon areas use GeoJSON and bounding boxes.
 - No table comments are used as documentation; the schema doc is the document of record.
 
 ---
@@ -249,7 +249,7 @@ The API's readiness check calls `dataSource.showMigrations()` and fails readines
 |---|---|---:|---|---|
 | `0001` | `foundation` | 10 | none | `companies` must precede `user_roles`; a circular `companies ↔ users` order |
 | `0002` | `organizations_catalog` | 14 | 0001 | provider/category/service FK order |
-| `0003` | `places_discovery` | 3 | 0001, 0002 | spatial `NOT NULL` and SRID |
+| `0003` | `places_discovery` | 3 | 0001, 0002 | coordinate indexes |
 | `0004` | `booking_core` | 10 | 0001–0003 | circular `bookings.offer_id`; overlap index and generated `active_hold` |
 | `0005` | `showcase` | 5 | 0004 | circular `bookings.source_post_id` |
 | `0006` | `feedback_support` | 5 | 0004, 0005 | report/issue polymorphic links |
@@ -258,7 +258,7 @@ The API's readiness check calls `dataSource.showMigrations()` and fails readines
 | `0009` | `money` | 6 | 0004 | `payouts` must precede `ledger_entries` |
 | `0010` | `communication` | 7 | 0004, 0006 | conversation participants and message privacy |
 | `0011` | `platform_ops` | 13 | all prior | activity retention and sentinel rows |
-| `0012` | `append_only_guards` | 0 | 0005, 0006, 0009, 0011 | trigger definer and owner privileges |
+| `0012` | `append_only_guards` | 0 | 0005, 0006, 0009, 0011 | MySQL trigger owner; TiDB app grants |
 | `0013` | `seeds` | 0 | 0001–0012 | idempotency and exact 69-row RBAC diff |
 | | **Total** | **84** | | |
 
@@ -274,7 +274,7 @@ Order inside the migration:
 2. `role_permissions` (FK to both).
 3. `users` (FK to `roles.preferred_role_id`).
 4. `companies` (FK to `users.owner_id`).
-5. `user_roles` (FK to `users`, `roles`, and `companies`; `scope_key` generated).
+5. `user_roles` (FK to `users`, `roles`, and `companies`; `scope_key` materialized by grant writes).
 6. `sessions`, `otp_codes`, `user_mfa`, `user_devices` (FK to `users`; sessions also to `roles`).
 
 Correction from the earlier ordering: `companies` is part of `0001`, not `0002`, because `user_roles.company_id` references it. `company_members` remains in `0002`.
@@ -283,12 +283,12 @@ Key constraints:
 
 - `users`: `CHECK (phone IS NOT NULL OR email IS NOT NULL)`; unique phone/email; status `CHECK` includes `pending`, `active`, `locked`, `suspended`, `banned`, `deactivated`.
 - `role_permissions`: PK `(role_id, permission_id)`; `scope CHECK IN ('own','team','assigned','for_client','any','limited')`.
-- `user_roles`: unique `(user_id, role_id, scope_key)`; `scope_key = COALESCE(company_id, '')`.
+- `user_roles`: unique `(user_id, role_id, scope_key)`; `scope_key = COALESCE(company_id, '')` is maintained by every grant writer and checked by a constraint.
 - `sessions`: unique `refresh_token_hash`; self-FK `rotated_from`.
 
 Down: devices → MFA → OTP → sessions → `user_roles` → `companies` → `users` → `role_permissions` → `permissions` → `roles`.
 
-Verify: 10 tables, `users` has the phone/email check, `user_roles` has the generated `scope_key`, `role_permissions` rejects an invalid scope.
+Verify: 10 tables, `users` has the phone/email check, `user_roles` has the expected scope-key check, `role_permissions` rejects an invalid scope.
 
 ### 4.3 `0002_organizations_catalog` — 14 tables
 
@@ -306,14 +306,14 @@ Key constraints:
 
 - `companies` is already in `0001`; do not recreate it.
 - `company_members`: `UNIQUE (company_id, user_id)`; `member_role CHECK IN ('owner','manager','staff')`; `status CHECK IN ('invited','active','removed')`.
-- `provider_profiles.home_point POINT SRID 4326 NOT NULL`; `SPATIAL INDEX sx_provider_home (home_point)`; `idx_provider_geo (home_lat, home_lng)`; `idx_provider_rank (is_public, accepting_bookings, rating_avg)`.
-- `service_areas.center_point POINT SRID 4326 NULL`, `boundary POLYGON SRID 4326 NULL`; no spatial index on `boundary` because it is nullable (SCHEMA §4.4); prefilter by bounding box, confirm with `ST_Contains`.
+- `provider_profiles.home_lat/home_lng`; `idx_provider_geo (home_lat, home_lng)`; `idx_provider_rank (is_public, accepting_bookings, rating_avg)`.
+- `service_areas.center_lat/center_lng`, `boundary_geojson JSON`; polygon candidates are prefiltered by bbox and checked in the service layer.
 - `services.modes_allowed SET('provider_comes','client_goes','third_location') NOT NULL`; `CHECK (modes_allowed <> 0)`.
 - `FULLTEXT ft_services (title, description)`.
 
 Down: badges → verifications → addons → packages → travel bands → media → services → schedule exceptions → working hours → service areas → skills → profiles → categories → company members.
 
-Verify: 14 tables, `provider_profiles.home_point` has SRID 4326 and `sx_provider_home`, `services` has the modes check, `service_areas.boundary` is nullable and has no spatial index.
+Verify: 14 tables, provider coordinate index exists, `services` has the modes check, and polygon areas have GeoJSON plus bbox fields.
 
 ### 4.4 `0003_places_discovery` — 3 tables
 
@@ -321,13 +321,13 @@ Creates: `saved_places`, `meeting_places`, `provider_follows`.
 
 Key constraints:
 
-- `saved_places.point POINT SRID 4326 NOT NULL`; `SPATIAL INDEX sx_saved_point (point)`; `idx_saved_user (user_id, deleted_at)`.
-- `meeting_places.point POINT SRID 4326 NOT NULL`; `SPATIAL INDEX sx_meeting_point (point)`; `idx_meeting_active (active, category)`.
+- `saved_places` has `lat`/`lng` and `idx_saved_geo`.
+- `meeting_places` has `lat`/`lng` and `idx_meeting_geo`, plus `idx_meeting_active`.
 - `provider_follows`: unique `(user_id, provider_id)`; `is_favorite` independent of follow.
 
 Down: follows → meeting places → saved places.
 
-Verify: 3 spatial indexes total after this migration, `ST_SRID(point) = 4326`, a point insert succeeds, a point without SRID fails.
+Verify: `idx_saved_geo` and `idx_meeting_geo` exist; valid latitude/longitude rows insert and indexed bounding-box filters return the expected candidates.
 
 ### 4.5 `0004_booking_core` — 10 tables
 
@@ -347,7 +347,7 @@ Key constraints:
 - `bookings.total_minor` generated `price_minor + travel_fee_minor` STORED.
 - `bookings.active_hold` generated from the hold states in `OQ-10`.
 - `idx_bookings_overlap (scheduling_resource_id, active_hold, blocked_from, blocked_until)`.
-- `bookings.location POINT SRID 4326 NULL` only when `is_remote=1`; no spatial index because it is nullable; `idx_bookings_lat_lng (lat, lng)` for coarse reporting.
+- Booking coordinates are nullable for remote services and stored as `lat`/`lng`; `idx_bookings_lat_lng (lat, lng)` supports coarse geographic filtering.
 - `CHECK (ends_at > starts_at)`, `CHECK (blocked_until > blocked_from)`, `CHECK (is_remote = 1 OR location IS NOT NULL)`.
 - `UNIQUE (client_id, idempotency_key)`.
 
@@ -375,7 +375,7 @@ Key constraints:
 
 Down: drop `fk_bookings_source_post` → moderation actions → engagements → consent records → media → work posts.
 
-Verify: 5 tables, `fk_bookings_source_post` exists, `consent_records` has no `updated_at`, the trigger from 0012 later rejects update/delete.
+Verify: 5 tables, `fk_bookings_source_post` exists, and `consent_records` has no `updated_at`. Migration 0012 adds MySQL trigger defense; TiDB uses app-user grants.
 
 ### 4.7 `0006_feedback_support` — 5 tables
 
@@ -441,7 +441,7 @@ Key constraints:
 
 Down: ledger entries → payouts → invoices → webhook events → payments → fee rules.
 
-Verify: 6 tables, no money column is `DECIMAL`/`DOUBLE`, `ledger_entries` has no `updated_at`, the append-only trigger from 0012 rejects update/delete.
+Verify: 6 tables, no money column is `DECIMAL`/`DOUBLE`, and `ledger_entries` has no `updated_at`. The app database user cannot update/delete it.
 
 ### 4.11 `0010_communication` — 7 tables
 
@@ -479,13 +479,13 @@ Verify: 13 tables, `jobs` claim index, `report_summaries` sentinel columns have 
 
 ### 4.13 `0012_append_only_guards` — 0 tables
 
-Creates the ten triggers (BEFORE UPDATE and BEFORE DELETE) for `consent_records`, `booking_status_history`, `ledger_entries`, `activity_events`, and `moderation_actions`, each raising `SQLSTATE '45000'` with a clear message. The triggers are created by `sbms_owner`; `DEFINER=CURRENT_USER` is acceptable only while that account is retained.
+On MySQL, creates ten BEFORE UPDATE/DELETE triggers for `consent_records`, `booking_status_history`, `ledger_entries`, `activity_events`, and `moderation_actions`, each raising `SQLSTATE '45000'`. On TiDB, which does not support triggers, this migration checks the engine and records the migration without creating triggers; table-level app-user grants are the enforcement mechanism.
 
-The runtime privilege restriction is applied by `db/grants/app-privileges.sql` (§2.3), not by this migration.
+The runtime privilege restriction is generated by `npm run db:privileges` (§2.3), not by this migration.
 
-Down: drop the ten triggers in reverse name order.
+Down: drop the ten triggers in reverse name order on MySQL; no-op on TiDB.
 
-Verify: `information_schema.triggers` returns 10 rows; an `UPDATE` and a `DELETE` as `sbms_app` both fail with a privilege error, and an attempted `UPDATE` as the owner fails with the trigger error.
+Verify: on MySQL, `information_schema.triggers` returns 10 rows and owner updates fail at the trigger; on TiDB, the runtime grant audit confirms no `UPDATE`/`DELETE` on protected tables.
 
 ### 4.14 `0013_seeds` — 0 tables
 
@@ -516,26 +516,24 @@ Both columns remain indexed. No `DEFERRABLE` is available in MySQL; the order ab
 |---|---|---|
 | `bookings.total_minor` | `price_minor + travel_fee_minor` STORED | The total cannot drift from its parts |
 | `bookings.active_hold` | `CASE WHEN status IN (hold states) THEN 1 ELSE 0 END` STORED | The overlap index filters only live holds |
-| `user_roles.scope_key` | `COALESCE(company_id, '')` STORED | MySQL unique indexes permit multiple `NULL`s; this closes the gap |
+| `user_roles.scope_key` | app-maintained `company_id` or `''` for global roles | Unique scope key avoids MySQL's multiple-NULL gap and is guarded by a CHECK |
 | `location_shares.active_key` | generated from booking/user while active | One active share per booking per user |
 
 Every state column has a named `CHECK` matching the TypeScript union. `CHECK` constraints are enforced because MySQL 8.0.16+ is mandatory.
 
-### 5.3 Spatial
+### 5.3 Geographic search
 
-- `provider_profiles.home_point`, `saved_places.point`, and `meeting_places.point` are `POINT SRID 4326 NOT NULL` with a `SPATIAL INDEX`.
-- `service_areas.center_point` and `boundary` are nullable; they use bounding-box columns and `ST_Contains`, not a spatial index on the nullable column.
-- All writes pass `(lat, lng)` through one helper, because MySQL 8 interprets SRID 4326 as latitude, longitude.
-- Near-me uses the `(home_lat, home_lng)` box prefilter plus `ST_Distance_Sphere`; the spatial index is used for polygon containment and `MBRContains` alternatives.
-- Booking `location` is nullable for remote services, so it has no spatial index; `(lat, lng)` is the reporting index.
+- Provider, saved-place and meeting-place coordinates are decimal `lat`/`lng` with ordinary B-tree indexes.
+- Polygon service areas are JSON GeoJSON and are accompanied by indexed bounding-box coordinates.
+- Near-me search first filters with the latitude/longitude bounding box, then uses Haversine distance and a service-layer point-in-polygon check.
+- Booking coordinates are nullable for remote services; `idx_bookings_lat_lng` supports coarse filtering.
 
 Verification:
 
 ```sql
 SELECT COUNT(*) FROM information_schema.statistics
-WHERE table_schema = DATABASE() AND index_type = 'SPATIAL';   -- 3
-
-SELECT ST_SRID(home_point) FROM provider_profiles LIMIT 1;      -- 4326
+WHERE table_schema = DATABASE()
+  AND index_name IN ('idx_provider_geo','idx_saved_geo','idx_meeting_geo');
 ```
 
 ### 5.4 Append-only enforcement
@@ -749,7 +747,7 @@ pnpm test
 3. Put secrets in the secret manager; no `.env` on disk.
 4. Take a baseline snapshot (empty schema) for rollback evidence.
 5. Run `pnpm db:migrate`, `pnpm db:seed`, `pnpm db:bootstrap-admin`.
-6. Apply `db/grants/app-privileges.sql`.
+6. Generate and apply `npm run db:privileges` output as the database owner.
 7. Run `pnpm db:verify` and the smoke tests.
 8. Deploy the API with `synchronize=false`; readiness must report no pending migrations.
 
@@ -775,7 +773,7 @@ There is no automatic migration on boot, and no implicit schema creation. If `mi
 | `pnpm db:revert` | Revert exactly one migration |
 | `pnpm db:revert:all` | Loop `migration:revert` until zero domain tables remain; refuses in production |
 | `pnpm db:seed` | Idempotent reference seed |
-| `pnpm db:verify` | Schema, seed, privilege, charset, spatial, and index assertions |
+| `pnpm db:verify` | Schema, seed, privilege, charset, coordinate, and index assertions |
 | `pnpm db:bootstrap-admin` | One-time first administrator |
 | `pnpm db:reset` | Drop and recreate a disposable database; refuses when `NODE_ENV=production` or `ALLOW_DB_RESET` is not `true` |
 | `pnpm db:privileges` | Apply the generated app privilege script (DBA) |
@@ -799,7 +797,7 @@ The current `src/index.ts` listens before the database is initialized. Phase 2 m
 - One provider profile, one service, one booking, one consent, and one ledger split.
 - One Socket.IO handshake with the access token and one room join.
 - One append-only rejection as `sbms_app`.
-- One Amharic read/write and one spatial query.
+- One Amharic read/write and one geographic bounding-box query.
 
 ---
 
@@ -823,7 +821,7 @@ The mission requires a working `down` and a tested rollback. That is satisfied o
 | ID | Down order |
 |---|---|
 | `0013` | Seeded rows in reverse (templates → localization → settings → fee rule → categories → grants → permissions → roles); fails if user data references them |
-| `0012` | Drop 10 triggers |
+| `0012` | Drop 10 MySQL triggers; no-op on TiDB |
 | `0011` | answers → responses → questions → surveys → upload sessions → idempotency keys → jobs → localization → flags → settings → report schedules → report summaries → activity events |
 | `0010` | templates → notifications → preferences → contact consents → messages → participants → conversations |
 | `0009` | ledger entries → payouts → invoices → webhook events → payments → fee rules |
@@ -858,7 +856,7 @@ The drill fails if any step requires manual SQL, if the second up differs from t
 |---|---|---|
 | DDL fails mid-migration | Some tables exist, migration ledger has no row | Inspect `SHOW CREATE TABLE`; complete the missing statements or drop the partial tables; rerun. MySQL DDL is not transactional. |
 | FK creation fails | `errno 150` | Check column type, charset, collation, and index on both sides; fix the order or the type. |
-| Spatial index fails | `errno 1170` or SRID error | The column must be `NOT NULL` and declared `SRID 4326`; nullable polygon columns cannot be spatially indexed. |
+| Geographic index fails | Query plan scans the full table | Check that the `(lat, lng)` index matches the query predicate and that the bounding-box candidates are bounded. |
 | Trigger creation fails | Privilege or definer error | Create as `sbms_owner`; confirm `TRIGGER` privilege and the definer account still exists. |
 | Seed fails halfway | DML transaction rolls back | Fix the value or manifest; rerun `db:seed`; it is idempotent. |
 | Seed down fails | FK restriction from user data | Expected on a live database; use the snapshot or a forward fix. |
@@ -1001,14 +999,13 @@ The script fails on the first mismatch and prints a diff:
 | Settings | 26 keys with the §6.5 values |
 | Fee rule | 1 global row, `active=0` |
 | Protected tables | no `UPDATE`/`DELETE` for `sbms_app` |
-| Triggers | 10 append-only triggers |
-| Spatial indexes | 3 (`provider_profiles`, `saved_places`, `meeting_places`) |
-| Spatial SRID | `ST_SRID(...) = 4326` |
+| Append-only triggers | 10 on MySQL; skipped on TiDB in favor of table-level grants |
+| Coordinate indexes | provider, saved-place, and meeting-place coordinate indexes |
 | Overlap index | `idx_bookings_overlap` exists and is used by `EXPLAIN` |
 | Money columns | no `DECIMAL`/`DOUBLE`/`FLOAT` on `*_minor` or `*_bps` |
 | UUID columns | every `CHAR(36)` is `ascii`/`ascii_bin` |
 | Table charset | every table is `utf8mb4` / `utf8mb4_0900_ai_ci` |
-| Generated columns | `active_hold`, `total_minor`, `scope_key`, `active_key` are `STORED` |
+| Generated columns | `active_hold`, `total_minor`, and `active_key` are `STORED`; `scope_key` is materialized by code |
 | Circular FKs | `fk_bookings_offer` and `fk_bookings_source_post` exist |
 | Seeds idempotent | second `db:seed` changes zero rows |
 | Amharic | insert/read `ሰላም` succeeds |
@@ -1028,14 +1025,14 @@ The script fails on the first mismatch and prints a diff:
 - As `sbms_app`, `INSERT` and `SELECT` on each protected table succeed.
 - As `sbms_app`, `CREATE TABLE` and `DROP TABLE` fail.
 - As `sbms_app`, `UPDATE` on a normal table (for example `bookings.status`) succeeds.
-- As `sbms_owner`, an `UPDATE` on a protected table fails at the trigger.
+- On MySQL, as `sbms_owner`, an `UPDATE` on a protected table fails at the trigger.
 - A connection without `timezone='Z'` is rejected by the config test (or produces a documented warning).
 - The secret scan finds no committed secret.
 
 ### 11.4 Performance and correctness probes
 
 - `EXPLAIN` for the overlap query uses `idx_bookings_overlap`.
-- `EXPLAIN` for near-me uses `idx_provider_geo` or `sx_provider_home`.
+- `EXPLAIN` for near-me uses the provider coordinate index.
 - Two concurrent booking transactions for the same resource produce one success and one `SLOT_UNAVAILABLE`, never two rows.
 - A retry with the same `Idempotency-Key` returns the stored response; a different body returns `409`.
 - A consent withdrawal inserts a new row and unpublishes the post in one transaction.
@@ -1150,7 +1147,7 @@ Phase 2 implementation may start only when every item is true. Design acceptance
 - [ ] 13 migration files created with the §3.1 names and fixed timestamps.
 - [ ] `0001` creates `companies` before `user_roles`; `0002` does not recreate it.
 - [ ] Circular FKs added/dropped in the documented order.
-- [ ] Append-only triggers created; app privileges applied.
+- [ ] Append-only enforcement verified: MySQL triggers plus app privileges, or TiDB app privileges.
 - [ ] Seed module and RBAC manifest exist; 69-row diff test passes.
 - [ ] `db:verify` covers §11.1.
 - [ ] Empty → up → seed → verify → down → empty → up passes on 8.0 and 8.4.

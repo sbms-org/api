@@ -129,8 +129,8 @@ async function main(): Promise<void> {
     const urId = uuidv4();
     await qr.query(
       `INSERT INTO user_roles
-         (id, user_id, role_id, company_id, is_active, granted_at)
-       VALUES (?, ?, ?, NULL, 1, ?)`,
+         (id, user_id, role_id, company_id, scope_key, is_active, granted_at)
+       VALUES (?, ?, ?, NULL, '', 1, ?)`,
       [urId, userId, ADMIN_ROLE_ID, now],
     );
 

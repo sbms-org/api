@@ -11,6 +11,7 @@
  */
 
 import 'dotenv/config';
+import { readFileSync } from 'node:fs';
 import path from 'path';
 import { DataSource } from 'typeorm';
 import { config } from './env.config';
@@ -37,6 +38,12 @@ export const dataSource = new DataSource({
   username: config.db.user,
   password: config.db.password,
   database: config.db.name,
+  ssl: config.db.ssl
+    ? {
+        rejectUnauthorized: true,
+        ...(config.db.caPath ? { ca: readFileSync(config.db.caPath, 'utf8') } : {}),
+      }
+    : undefined,
 
   charset: 'utf8mb4',
   timezone: 'Z',                 // UTC; connection-level override
