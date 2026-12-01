@@ -9,10 +9,10 @@ const baseEnv = {
   'UPLOADS_DIR': '/Web_Data/Uploads/',
 
   'DEFAULT_TIMEZONE': 'Africa/Addis_Ababa',
-  'JWT_SECRET': 'p[V(<8^sp,$vyZ3kwKbu>9_#K',
+  // JWT_SECRET: set via environment / secret manager — never commit a real value
 
   'DB_HOST': 'localhost',
-  'DB_PORT': '27017',
+  // DB_PORT: set via environment (default 3306) — 'DB_PORT': '27017' was wrong (MongoDB port)
   'DB_AUTH': 'false',
   'DB_USER': '',
   'DB_PASS': '',

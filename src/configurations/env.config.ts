@@ -1,0 +1,207 @@
+/**
+ * src/configurations/env.config.ts
+ *
+ * Canonical configuration module. All environment variables are read once here.
+ * Canonical names: DB_*, JWT_*, PORT, NODE_ENV, API_BASE, etc.
+ * MYSQL_* legacy aliases are accepted with a deprecation warning (one release).
+ */
+
+import dotenv from 'dotenv';
+dotenv.config();
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+function str(name: string, fallback?: string): string {
+  const val = process.env[name];
+  if (val !== undefined && val !== '') return val;
+  if (fallback !== undefined) return fallback;
+  return '';
+}
+
+function num(name: string, fallback: number): number {
+  const val = process.env[name];
+  if (val !== undefined && val !== '') {
+    const n = Number(val);
+    if (!Number.isFinite(n)) throw new Error(`Config: ${name} must be a number, got "${val}"`);
+    return n;
+  }
+  return fallback;
+}
+
+function bool(name: string, fallback: boolean): boolean {
+  const val = process.env[name];
+  if (val === 'true') return true;
+  if (val === 'false') return false;
+  if (val !== undefined && val !== '') {
+    throw new Error(`Config: ${name} must be "true" or "false", got "${val}"`);
+  }
+  return fallback;
+}
+
+/** Read canonical DB_* vars; fall back to MYSQL_* with a one-time warning. */
+function dbVar(canonical: string, legacy: string, fallback?: string): string {
+  const val = process.env[canonical];
+  if (val !== undefined && val !== '') return val;
+  const legacyVal = process.env[legacy];
+  if (legacyVal !== undefined && legacyVal !== '') {
+    console.warn(
+      `[config] DEPRECATION: ${legacy} is deprecated. Use ${canonical} instead. ` +
+        'Support for the MYSQL_* names will be removed when the legacy PM deployment is retired.'
+    );
+    return legacyVal;
+  }
+  if (fallback !== undefined) return fallback;
+  return '';
+}
+
+// ---------------------------------------------------------------------------
+// Environment
+// ---------------------------------------------------------------------------
+
+const nodeEnv = str('NODE_ENV', 'development');
+const isTest = nodeEnv === 'test';
+
+// ---------------------------------------------------------------------------
+// Validation — required keys that must be present in non-test environments
+// ---------------------------------------------------------------------------
+
+type ValidationResult = { ok: boolean; errors: string[] };
+
+function validate(): ValidationResult {
+  if (isTest) return { ok: true, errors: [] };
+
+  const errors: string[] = [];
+
+  const dbHost = dbVar('DB_HOST', 'MYSQL_HOST');
+  const dbUser = dbVar('DB_USER', 'MYSQL_USER');
+  const dbPass = dbVar('DB_PASSWORD', 'MYSQL_PASS');
+  const dbName = dbVar('DB_NAME', 'MYSQL_DB') || str('DB_NAME') || str('MYSQL_NAME');
+  const jwtSecret = str('JWT_SECRET');
+
+  if (!dbHost) errors.push('DB_HOST is required');
+  if (!dbUser) errors.push('DB_USER is required');
+  if (!dbPass) errors.push('DB_PASSWORD is required');
+  if (!dbName) errors.push('DB_NAME is required');
+
+  if (!jwtSecret) {
+    errors.push('JWT_SECRET is required');
+  } else if (jwtSecret.length < 32) {
+    errors.push('JWT_SECRET must be at least 32 characters');
+  } else if (
+    jwtSecret === 'your_jwt_secret_key_here' ||
+    jwtSecret.startsWith('p[V(<8^sp')
+  ) {
+    errors.push('JWT_SECRET is a known placeholder value — provide a real secret');
+  }
+
+  if (nodeEnv === 'production') {
+    const dbNameVal = dbName.toLowerCase();
+    if (dbNameVal === 'pms' || dbNameVal === 'property') {
+      errors.push(`DB_NAME "${dbName}" is a legacy database name — use "sbms" in production`);
+    }
+    if (bool('LEGACY_PM_ENABLED', false)) {
+      errors.push('LEGACY_PM_ENABLED must be false in production for an SBMS deployment');
+    }
+  }
+
+  return { ok: errors.length === 0, errors };
+}
+
+// ---------------------------------------------------------------------------
+// Build the config object
+// ---------------------------------------------------------------------------
+
+function buildConfig() {
+  const dbHost = dbVar('DB_HOST', 'MYSQL_HOST', 'localhost');
+  const dbUser = dbVar('DB_USER', 'MYSQL_USER', '');
+  const dbPass = dbVar('DB_PASSWORD', 'MYSQL_PASS', '');
+  const rawDbName = dbVar('DB_NAME', 'MYSQL_DB') || str('MYSQL_NAME', 'sbms');
+
+  return {
+    db: {
+      host: dbHost,
+      port: num('DB_PORT', 3306),
+      user: dbUser,
+      password: dbPass,
+      name: rawDbName,
+      ssl: bool('DB_SSL', false),
+      poolSize: num('DB_POOL_SIZE', 10),
+      /** synchronize is ALWAYS false — ADR-007. Schema is managed by TypeORM migrations only. */
+      synchronize: false as const,
+    },
+
+    jwt: {
+      secret: str('JWT_SECRET', ''),
+      accessTtlSeconds: num('JWT_ACCESS_TTL', 900),         // 15 min
+      refreshTtlSeconds: num('JWT_REFRESH_TTL', 2592000),   // 30 days
+      issuer: str('JWT_ISSUER', 'https://api.servicebook.example'),
+      audience: str('JWT_AUDIENCE', 'servicebook-clients'),
+    },
+
+    app: {
+      port: num('PORT', 4242),
+      nodeEnv,
+      apiBase: str('API_BASE', '/api/v1'),
+      defaultTimezone: str('DEFAULT_TIMEZONE', 'Africa/Addis_Ababa'),
+      corsOrigins: str('CORS_ORIGINS', 'http://localhost:5173,http://localhost:3000')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean),
+    },
+
+    legacy: {
+      /** LEGACY_PM_ENABLED — when false, legacy property-management routers are not mounted. */
+      pmEnabled: bool('LEGACY_PM_ENABLED', false),
+    },
+
+    upload: {
+      dir: str('UPLOADS_DIR', './uploads'),
+    },
+
+    smtp: {
+      host: str('SMTP_HOST', ''),
+      port: num('SMTP_PORT', 587),
+      user: str('SMTP_USER', ''),
+      pass: str('SMTP_PASS', ''),
+      from: str('SMTP_FROM', 'noreply@servicebook.example'),
+    },
+
+    sms: {
+      apiKey: str('SMS_API_KEY', ''),
+      senderId: str('SMS_SENDER_ID', ''),
+    },
+
+    firebase: {
+      serviceAccountPath: str('FIREBASE_SERVICE_ACCOUNT_PATH', ''),
+    },
+
+    cloudinary: {
+      cloudName: str('CLOUDINARY_CLOUD_NAME', ''),
+      apiKey: str('CLOUDINARY_API_KEY', ''),
+      apiSecret: str('CLOUDINARY_API_SECRET', ''),
+    },
+  };
+}
+
+export const config = buildConfig();
+
+// ---------------------------------------------------------------------------
+// Fail fast in non-test environments
+// ---------------------------------------------------------------------------
+
+const { ok, errors } = validate();
+if (!ok) {
+  const msg = `[config] FATAL — missing or invalid required configuration:\n  ${errors.join('\n  ')}`;
+  if (nodeEnv === 'production' || nodeEnv === 'staging') {
+    // In production/staging a misconfigured process must not start.
+    console.error(msg);
+    process.exit(1);
+  } else {
+    // In development, warn loudly but allow the process to start (developer may be setting up).
+    console.warn(msg);
+  }
+}
+
+export type AppConfig = typeof config;
