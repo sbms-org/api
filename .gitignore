@@ -133,3 +133,7 @@ ANTIGRAVITY-CONTEXT.md
 *.md
 firebase.json
 **/migrations/**
+
+# SBMS documentation is tracked
+!docs/
+!docs/**/*.md
