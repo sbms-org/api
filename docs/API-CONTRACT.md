@@ -196,6 +196,7 @@ Access token claims:
 ### 3.5 Authorization rules
 
 - Every protected operation declares exactly one `x-permission` from the 19-row catalog, plus `x-scope` when the matrix row is scoped.
+- `x-scope` documents the **narrowest grant the operation is designed for**; it is not an equality check against the caller's grant. Authorization succeeds when any of the caller's grants for that permission satisfies the object policy, and `any` satisfies every scope. A route used by both a broker (`own`) and an administrator (`any`) therefore works for both.
 - Route permission is necessary but not sufficient. The handler applies the object policy:
   - `own` — `client_id`, `user_id`, `author_id`, `reporter_id`, or `provider_profiles.user_id` matches.
   - `team` — the resource's `company_id` is one of the caller's active company memberships.
@@ -925,41 +926,41 @@ Conventions for the tables:
 
 | Methods and path | Permission (scope) | FRs | Notes |
 |---|---|---|---|
-| `POST /bookings` | `book_service` (own) | 23, 25, 26, 27 | Requires `Idempotency-Key`. Creates `requested`; holds the slot under the resource mutex. |
+| `POST /bookings` | `book_service` (own/team/for_client) | 23, 25, 26, 27, 53 | Requires `Idempotency-Key`. Creates `requested`; holds the slot under the resource mutex. A broker passes `broker_request_id` and acts for the client. |
 | `GET /bookings` | auth | 23, 28 | Role-scoped: client sees own, provider sees own/assigned, company staff sees team, broker sees brokered, support/admin sees permitted scope. |
 | `GET /bookings/:bookingId` | auth | 23, 28, 31 | Party/assigned/broker/support projection; hides exact address until confirmed. |
 | `GET /bookings/:bookingId/timeline` | auth | 31 | Ordered append-only status history, party-only. |
 | `GET /bookings/:bookingId/available-actions` | auth | 28 | Computed actions for the caller and current state; never authoritative. |
-| `POST /bookings/:bookingId/offers` | `book_service` (own) or `manage_broker_roster_quotes` (own/for_client) | 24, 54 | Provider or broker quote. Multiple pending offers allowed. |
+| `POST /bookings/:bookingId/offers` | `book_service` (own) or `confirm_decline_bookings` (own/team/assigned) or `manage_broker_roster_quotes` (for_client) | 24, 54 | Provider quote, broker quote, or client counter-offer. Multiple pending offers allowed. |
 | `GET /bookings/:bookingId/offers` | auth | 24 | Party view; broker margin filtered. |
 | `POST /bookings/:bookingId/offers/:offerId/accept` | `book_service` (own) | 24 | Accept one, reject others, move booking to `confirmed` in one transaction. |
 | `POST /bookings/:bookingId/offers/:offerId/reject` | `book_service` (own) | 24 | Client rejection; provider can withdraw via `DELETE`. |
-| `DELETE /bookings/:bookingId/offers/:offerId` | `book_service` (own) / `manage_broker_roster_quotes` (for_client) | 24 | Withdraw a pending offer. |
-| `POST /bookings/:bookingId/confirm` | `confirm_decline_bookings` (own/assigned) | 30 | Provider/staff confirmation; locks the slot. |
-| `POST /bookings/:bookingId/decline` | `confirm_decline_bookings` (own/assigned) | 30 | Releases the slot; optional reason. |
-| `POST /bookings/:bookingId/no-show` | `confirm_decline_bookings` (own/assigned) | 37 | Records `no_show` after the grace window; releases the slot; raises a risk signal. Late arrival itself is detected by a job, not this endpoint. |
-| `POST /bookings/:bookingId/reschedule` | `book_service` (own) / `confirm_decline_bookings` (own/assigned) | 28 | Both-party rule; re-runs overlap check with buffers; may return `SLOT_UNAVAILABLE`. |
-| `POST /bookings/:bookingId/cancel` | `book_service` (own) / `confirm_decline_bookings` (own/assigned) | 28 | Applies cancellation window/fee snapshot; releases slot. |
-| `POST /bookings/:bookingId/mode-proposals` | `book_service` (own) / `confirm_decline_bookings` (own/assigned) | 26 | Proposes a different meeting mode; requires a reason and, for `provider_comes`, a location. |
-| `POST /bookings/:bookingId/mode-proposals/:proposalId/accept` | `book_service` (own) / `confirm_decline_bookings` (own/assigned) | 26 | Counterparty accepts; the mode changes only when both accept; travel fee is recomputed and the slot re-validated. |
-| `POST /bookings/:bookingId/mode-proposals/:proposalId/reject` | `book_service` (own) / `confirm_decline_bookings` (own/assigned) | 26 | Rejects; the current mode stands. |
-| `POST /bookings/:bookingId/on-the-way` | `check_in_check_out` (own/assigned) | 35 | Starts live location; computes ETA; notifies client. |
-| `POST /bookings/:bookingId/check-in-codes` | `check_in_check_out` (own/assigned) | 36 | `{type:"arrive"}` or `{type:"finish"}`; returns plaintext code/QR **once**. Rotates any existing unused code. |
-| `POST /bookings/:bookingId/check-ins` | `check_in_check_out` (own/assigned) | 36 | `{type, code}`; verifies hash/expiry/one-time use; advances state; 3 failures alert support. |
-| `POST /bookings/:bookingId/third-location-proposals` | `book_service` (own) | 33 | Propose a meeting place/point; both parties must accept. |
+| `DELETE /bookings/:bookingId/offers/:offerId` | `book_service` (own) / `confirm_decline_bookings` (own/team/assigned) / `manage_broker_roster_quotes` (for_client) | 24 | Withdraw a pending offer. |
+| `POST /bookings/:bookingId/confirm` | `confirm_decline_bookings` (own/team/assigned) | 30 | Provider/staff confirmation; locks the slot. |
+| `POST /bookings/:bookingId/decline` | `confirm_decline_bookings` (own/team/assigned) | 30 | Releases the slot; optional reason. |
+| `POST /bookings/:bookingId/no-show` | `confirm_decline_bookings` (own/team/assigned) | 37 | Records `no_show` after the grace window; releases the slot; raises a risk signal. Late arrival itself is detected by a job, not this endpoint. |
+| `POST /bookings/:bookingId/reschedule` | `book_service` (own/for_client) / `confirm_decline_bookings` (own/team/assigned) | 28 | Both-party rule; re-runs overlap check with buffers; may return `SLOT_UNAVAILABLE`. |
+| `POST /bookings/:bookingId/cancel` | `book_service` (own/for_client) / `confirm_decline_bookings` (own/team/assigned) | 28 | Applies cancellation window/fee snapshot; releases slot. |
+| `POST /bookings/:bookingId/mode-proposals` | `book_service` (own/for_client) / `confirm_decline_bookings` (own/team/assigned) | 26 | Proposes a different meeting mode; requires a reason and, for `provider_comes`, a location. |
+| `POST /bookings/:bookingId/mode-proposals/:proposalId/accept` | `book_service` (own/for_client) / `confirm_decline_bookings` (own/team/assigned) | 26 | Counterparty accepts; the mode changes only when both accept; travel fee is recomputed and the slot re-validated. |
+| `POST /bookings/:bookingId/mode-proposals/:proposalId/reject` | `book_service` (own/for_client) / `confirm_decline_bookings` (own/team/assigned) | 26 | Rejects; the current mode stands. |
+| `POST /bookings/:bookingId/on-the-way` | `check_in_check_out` (own/team/assigned) | 35 | Starts live location; computes ETA; notifies client. |
+| `POST /bookings/:bookingId/check-in-codes` | `check_in_check_out` (own/team/assigned) | 36 | `{type:"arrive"}` or `{type:"finish"}`; returns plaintext code/QR **once**. Rotates any existing unused code. |
+| `POST /bookings/:bookingId/check-ins` | `check_in_check_out` (own/team/assigned) | 36 | `{type, code}`; verifies hash/expiry/one-time use; advances state; 3 failures alert support. |
+| `POST /bookings/:bookingId/third-location-proposals` | `book_service` (own/for_client) / `confirm_decline_bookings` (own/team/assigned) | 33 | Propose a meeting place/point; both parties must accept. |
 | `GET /bookings/:bookingId/third-location-proposals` | auth | 33 | Proposal history and current accepted place. |
 | `GET /bookings/:bookingId/suggested-meeting-places` | auth | 32 | Server-computed midpoint (coarsened) plus ranked verified public places within the configured radius; never exposes either party's exact point. |
-| `POST /bookings/:bookingId/third-location-proposals/:proposalId/accept` | `book_service` (own) | 33 | Accepts a proposal; locks only when both accept. |
-| `POST /bookings/:bookingId/third-location-proposals/:proposalId/reject` | `book_service` (own) | 33 | Rejection; another round may follow. |
-| `POST /bookings/:bookingId/location-shares` | `check_in_check_out` (own/assigned) | 35, 71 | Starts a trip share; one active share per user per booking. |
-| `PATCH /bookings/:bookingId/location-shares/:shareId` | `check_in_check_out` (own/assigned) | 35 | `{lat,lng,accuracy_m}`; rate-limited; stops at check-in. |
-| `DELETE /bookings/:bookingId/location-shares/:shareId` | `check_in_check_out` (own/assigned) | 35, 71 | Stops sharing and clears the last point. |
+| `POST /bookings/:bookingId/third-location-proposals/:proposalId/accept` | `book_service` (own/for_client) / `confirm_decline_bookings` (own/team/assigned) | 33 | Accepts a proposal; locks only when both accept. |
+| `POST /bookings/:bookingId/third-location-proposals/:proposalId/reject` | `book_service` (own/for_client) / `confirm_decline_bookings` (own/team/assigned) | 33 | Rejection; another round may follow. |
+| `POST /bookings/:bookingId/location-shares` | `check_in_check_out` (own/team/assigned) | 35, 71 | Starts a trip share; one active share per user per booking. |
+| `PATCH /bookings/:bookingId/location-shares/:shareId` | `check_in_check_out` (own/team/assigned) | 35 | `{lat,lng,accuracy_m}`; rate-limited; stops at check-in. |
+| `DELETE /bookings/:bookingId/location-shares/:shareId` | `check_in_check_out` (own/team/assigned) | 35, 71 | Stops sharing and clears the last point. |
 | `GET /bookings/:bookingId/location` | auth | 35 | Latest point only while a share is active; never history. |
 | `GET /bookings/:bookingId/eta` | auth | 34 | Routing adapter result; `{eta_min, distance_m, source, stale}`. |
 | `POST /bookings/:bookingId/issues` | `create_issues_reports` (own) | 56, 57, 70 | Creates an issue and moves the booking to `disputed` atomically. |
 | `GET /bookings/:bookingId/reviews` | auth | 61 | Reviews for this booking. |
 | `POST /bookings/:bookingId/reviews` | auth | 61 | Completed/settled only; one per party; 14-day window; 1–5 scores. |
-| `POST /bookings/:bookingId/payments` | `book_service` (own) or `check_in_check_out` (own/assigned) | 67, 68 | Cash/mobile-money/deposit record; `kind: deposit \| balance \| full`, `amount_minor` must not exceed the outstanding balance; requires `Idempotency-Key`; 12 h cash rule. |
+| `POST /bookings/:bookingId/payments` | `book_service` (own) or `check_in_check_out` (own/team/assigned) | 67, 68 | Cash/mobile-money/deposit record; `kind: deposit \| balance \| full`, `amount_minor` must not exceed the outstanding balance; requires `Idempotency-Key`; 12 h cash rule. |
 | `GET /bookings/:bookingId/payments` | auth | 67, 68 | Party view; provider sees split, client sees total. |
 | `GET /bookings/:bookingId/invoice` | auth | 68 | Latest invoice; signed PDF URL. |
 | `GET /recurring-bookings` | `book_service` (own) | 29 | Client's recurrence rules. |
@@ -1041,10 +1042,13 @@ Conventions for the tables:
 | `POST /broker/roster` | `manage_broker_roster_quotes` (own) | 52 | Invite a provider with a commission rate. |
 | `PATCH /broker/roster/:linkId` | `manage_broker_roster_quotes` (own) | 52 | Rate/status; future bookings only. |
 | `DELETE /broker/roster/:linkId` | `manage_broker_roster_quotes` (own) | 52 | Ends the link; existing bookings keep their snapshot. |
-| `GET /broker/requests` | `manage_broker_roster_quotes` (own) | 53 | Client requests routed to the broker. |
-| `GET /broker/requests/:bookingId` | `manage_broker_roster_quotes` (for_client) | 53, 54 | Request details + suggested providers. |
-| `GET /broker/requests/:bookingId/suggestions` | `manage_broker_roster_quotes` (own) | 53 | Ranked by skill, distance, rating, workload, availability. |
-| `POST /broker/requests/:bookingId/offers` | `manage_broker_roster_quotes` (for_client) | 54 | Markup or flat fee; price visibility flag. |
+| `POST /broker/requests` | `book_service` (own) | 53 | Client asks a broker to find and arrange a provider; category, service, window and location are optional. |
+| `GET /broker/requests` | `book_service` (own) / `manage_broker_roster_quotes` (for_client) | 53 | Role-scoped: clients see their requests, brokers see requests routed to them. |
+| `GET /broker/requests/:requestId` | `book_service` (own) / `manage_broker_roster_quotes` (for_client) | 53, 54 | Request details + suggested providers. |
+| `POST /broker/requests/:requestId/accept` | `manage_broker_roster_quotes` (own) | 53 | Broker claims the request; only one broker may hold it. |
+| `POST /broker/requests/:requestId/decline` | `manage_broker_roster_quotes` (own) | 53 | Returns the request to the client with a reason. |
+| `GET /broker/requests/:requestId/suggestions` | `manage_broker_roster_quotes` (own) | 53 | Ranked by skill, distance, rating, workload, availability. |
+| `POST /broker/requests/:requestId/offers` | `manage_broker_roster_quotes` (for_client) | 54 | Creates the booking (if absent) and the `broker_quote` atomically; markup or flat fee; `price_visible_to_client`. |
 | `GET /broker/commissions` | `view_own_reports` (own) | 55 | Commission ledger, totals, pending payouts. |
 | `GET /job-posts` | public | 60 | Open gigs; filters by category/area/budget. |
 | `POST /job-posts` | auth | 60 | Any authenticated user/company may post a gig. |
@@ -1907,8 +1911,8 @@ All 85 FRs are either mapped below or explicitly deferred. `FREQ-22` is the only
 | FREQ-50 | `POST /bookings` (`source_post_id`), `POST /conversations` (`post_enquiry`), `GET /work-posts/:id/performance` | Attribution stored and reported per post. |
 | FREQ-51 | `GET /company/work-posts`, `/approve`, `/reject` | Owner review queue when enabled; rejection returns to staff with a reason. |
 | FREQ-52 | `/broker/roster` CRUD | Commission rate snapshot applies to future bookings only. |
-| FREQ-53 | `GET /broker/requests/:id/suggestions` | Ranked by skill, distance, rating, workload, availability. |
-| FREQ-54 | `POST /broker/requests/:id/offers` | Markup or flat fee; `price_visible_to_client`; client never sees margin. |
+| FREQ-53 | `POST /broker/requests`, `GET /broker/requests/:id`, `GET .../suggestions` | Client request routed to a broker; broker accepts and receives ranked suggestions. |
+| FREQ-54 | `POST /broker/requests/:id/offers` | Creates the booking + `broker_quote`; markup or flat fee; `price_visible_to_client`; client never sees margin. |
 | FREQ-55 | `/conversations` (3 participants), `GET /broker/commissions` | Commission ledger scoped to the broker. |
 | FREQ-56 | `POST /issues`, `GET /issues`, `GET /issues/:id` | Booking-linked or platform-level; reporter sees own. |
 | FREQ-57 | `/issues/:id/messages`, `PATCH`, `/resolve`, `/close`, `/reopen` | Public replies and internal notes separated; outcome recorded; audit. |
@@ -1952,7 +1956,7 @@ All 85 FRs are either mapped below or explicitly deferred. `FREQ-22` is the only
 | Permission keys used | Exactly the 19 matrix keys; no invented key. |
 | Roles referenced | Only the seven PDF roles; no `finance`, `manager`, `technician`, `super_admin`. |
 | FR coverage | 85/85 accounted for; 84 mapped, FREQ-22 deferred. |
-| Operations catalogued | 304 path+method rows across 12 domains. |
+| Operations catalogued | 307 path+method rows across 12 domains. |
 | Money fields | All integer minor units with explicit `currency`; no float/string amounts. |
 | Identifiers | UUID strings; no integer primary keys exposed. |
 | State changes | Action endpoints only; no generic status `PATCH`. |
@@ -1965,7 +1969,7 @@ All 85 FRs are either mapped below or explicitly deferred. `FREQ-22` is the only
 | Risk | Impact | Mitigation |
 |---|---|---|
 | Booking overlap depends on the application mutex, not a DB constraint | Double booking under a bug or bypass | Mandatory 10-case concurrency suite (SCHEMA §9); integration test must run parallel transactions against MySQL 8. |
-| 304 operations exceed the original 128-route surface | Implementation and test load | Generate handlers from OpenAPI; enforce the route-inventory test; deliver by domain in Phase 4 waves. |
+| 307 operations exceed the original 128-route surface | Implementation and test load | Generate handlers from OpenAPI; enforce the route-inventory test; deliver by domain in Phase 4 waves. |
 | `view_own_reports` reused for payouts and earnings (`CQ-02`) | Authorization may be too broad or too narrow | `ROLES-MATRIX.md` must confirm or add a scoped grant; no new role. |
 | Job posts open to any authenticated user (`CQ-03`) | Spam/low-quality gigs | Object policy + report/moderation + rate limit. |
 | Payout approval left to administrators (`OQ-23`) | Throughput bottleneck | Admin-only in v1; revisit only with product owner. |

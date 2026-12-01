@@ -4,6 +4,28 @@ All Phase 1 design documents for the ServiceBook Management System backend.
 This changelog tracks documentation only; application changes are tracked through
 the `[SBMS][Phase N][step]` commit convention in the repository history.
 
+## 2026-12-01 — Phase 1, Step 1.6
+
+- Added `ROLES-MATRIX.md`: the authorization design of record.
+  - Exactly the PDF's 7 roles and 19 permission keys; no invented role, permission, or delegation mechanism.
+  - Full 7 × 19 matrix with **69 role-permission-scope grants**, matching the seed table one-for-one; every other pair is deny-by-default.
+  - Scope semantics for `own`, `team`, `assigned`, `for_client`, `any`, and `limited`, including multi-role union, active-role behaviour, caching and authorization-version invalidation.
+  - Static read-only support `limited` allow-list per `OQ-05`; no writable scope expansion.
+  - Object policies for 19 resource families plus field-level privacy overrides.
+  - Company membership rules (`owner`/`manager`/`staff`), broker `for_client` delegation, consent restrictions (`OQ-06`, `OQ-44`), suspension and verification gates, last-administrator protection.
+  - Legacy `users.role` mapping to the new grants without auto-creating provider/company/broker data.
+  - 199 required authorization cases across route, object, company, broker, admin, limited, drift, cache, and audit tests.
+- Corrected `SCHEMA.md` consistency issues found while defining `for_client`:
+  - Added `broker_requests` (client-to-broker request before a provider/service exists) and raised the model to **84 tables**; added it to migration `0008` and the FR 53/54 mapping. A `bookings` row cannot represent this state because `provider_id` and `service_id` are `NOT NULL`.
+  - Changed `OQ-11` no-show default to **15 minutes** to match the extract and API contract.
+  - Replaced the vague support allow-list table wording with the static read-only policy in `ROLES-MATRIX.md` §6.
+- Corrected `API-CONTRACT.md` scope and broker consistency:
+  - Added client create/list and broker accept/decline/offer operations for `broker_requests`; broker quotes now create the booking and offer atomically.
+  - Added `team` and `for_client` to booking scopes where the owner or broker acts, and allowed the provider side to propose meeting modes and third locations.
+  - Kept payment recording and offer acceptance out of broker delegation.
+  - Recounted the catalogue at **307** operations.
+- No code, migration, or database change is part of this step.
+
 ## 2026-12-01 — Phase 1, Step 1.5
 
 - Added `API-CONTRACT.md`: the `/api/v1` contract of record for all clients.

@@ -70,7 +70,7 @@ Showcase ──┼── work_posts, work_post_media, consent_records, post_enga
 Feedback ──┼── reviews, issues, issue_messages, reports, kb_articles
 Trust ─────┼── trusted_contacts, sos_events, user_blocks, risk_flags,
            │   user_suspensions, blacklist_entries
-Broker ────┼── broker_links, job_posts, applications, agreements
+Broker ────┼── broker_links, broker_requests, job_posts, applications, agreements
 Money ─────┼── payments, payment_webhook_events, invoices, ledger_entries, payouts, fee_rules
 Comms ─────┼── conversations, participants, messages, contact_share_consents,
            │   notification_preferences, notifications, notification_templates
@@ -79,7 +79,7 @@ Platform ──┼── activity_events, report_summaries, report_schedules, pl
            │   upload_sessions, surveys, survey_questions, survey_responses, survey_answers
 ```
 
-**83 tables.** Legacy property tables are not part of this model.
+**84 tables.** Legacy property tables are not part of this model.
 
 ---
 
@@ -157,7 +157,7 @@ No invented permissions. Adding one requires an ADR.
 | `scope` | `VARCHAR(16)` | NOT NULL; CHECK in (`own`,`team`,`assigned`,`for_client`,`any`,`limited`) |
 | `created_at` | `DATETIME(3)` | NOT NULL |
 
-`scope` is the value from the PDF matrix row for that role. Absence of a row means **no** permission (deny by default). Mapping: `Yes` → `any` for global actions (search, engage, create issue/report) and `own` for actions on the actor's records (book, view own reports); `Own` → `own`; `Team` → `team`; `Assigned` → `assigned`; `For client` → `for_client`; `Any` → `any`; `Limited` → `limited`. Route permission is necessary but never sufficient: the domain policy layer always checks ownership or party membership. The PDF matrix has no `company_owner` column: that role is seeded from the **Provider** column, with `team` scope wherever the provider row says `own`, because the owner manages the company's records (FREQ-6, FREQ-51). `limited` is deliberately not quantified by the PDF (`OQ-05`); the policy layer treats it as an explicit allow-list that defaults to no rows until the administrator configures it.
+`scope` is the value from the PDF matrix row for that role. Absence of a row means **no** permission (deny by default). Mapping: `Yes` → `any` for global actions (search, engage, create issue/report) and `own` for actions on the actor's records (book, view own reports); `Own` → `own`; `Team` → `team`; `Assigned` → `assigned`; `For client` → `for_client`; `Any` → `any`; `Limited` → `limited`. Route permission is necessary but never sufficient: the domain policy layer always checks ownership or party membership. The PDF matrix has no `company_owner` column: that role is seeded from the **Provider** column, with `team` scope wherever the provider row says `own`, because the owner manages the company's records (FREQ-6, FREQ-51). `limited` is deliberately not quantified by the PDF (`OQ-05`); the policy layer treats it as a static, read-only allow-list defined in `ROLES-MATRIX.md` §6 and defaults to no rows until an administrator enables a subset. `for_client` authority comes from `broker_requests` (while accepted) or `bookings.broker_id`, never from the provider roster link alone.
 
 ---
 
@@ -176,7 +176,7 @@ No invented permissions. Adding one requires an ADR.
 
 **Indexes.** `UNIQUE (user_id, role_id, scope_key)` (avoids MySQL's multiple-NULL uniqueness gap), `idx_user_roles_company (company_id, role_id)`.
 
-Authorization loads all active roles (no `expires_at` or in the future) and unions their permission grants at the **most permissive matching scope**, then applies an object-level policy check. A session carries `active_role_id` for UI and audit, but it never narrows the account's actual grants.
+Authorization loads all active roles (no `expires_at` or in the future, company-scoped grants require active membership), builds the set of `(permission, scope)` grants, and authorizes when any grant's scope satisfies the object-level policy. A session carries `active_role_id` for UI and audit, but it never narrows the account's actual grants. The full algorithm and object policies are in `ROLES-MATRIX.md` §5 and §7.
 
 ---
 
@@ -786,6 +786,14 @@ Raising an issue on an active booking moves it to `disputed` in the same transac
 
 `id` PK, `broker_id` FK → users, `provider_id` FK → provider_profiles, `commission_rate_bps INT` NOT NULL CHECK 0…10000, `status` CHECK in (`invited`,`active`,`paused`,`ended`), `created_by`, `created_at`, `updated_at`. `UNIQUE (broker_id, provider_id)`, index `(provider_id, status)`. Commission is snapshotted into the booking at confirmation; changing the link later does not change past bookings.
 
+### 10.1a `broker_requests` — FREQ-53, 54, 55
+
+A broker request is the client's pre-booking intent: it exists before a provider or service is selected, so it cannot be a `bookings` row (both `provider_id` and `service_id` are `NOT NULL` there). `bookings.broker_id` still records the broker on the resulting booking.
+
+`id` PK, `client_id` FK → users, `broker_id` FK → users, `category_id` NULL FK → categories, `service_id` NULL FK → services, `description VARCHAR(1000)`, `desired_from DATETIME(3)`, `desired_to DATETIME(3)`, `location POINT SRID 4326 NULL`, `lat`/`lng DECIMAL(9,6) NULL`, `landmark VARCHAR(200)`, `status` CHECK in (`requested`,`accepted`,`suggested`,`quoted`,`booked`,`declined`,`cancelled`,`expired`), `booking_id` NULL FK → bookings, `created_at`, `updated_at`. Index `(broker_id, status, created_at)`, `(client_id, created_at)`, `(status, desired_from)`.
+
+**Rules.** `for_client` authority applies only while this row is `accepted`/`suggested`/`quoted` for the acting broker, or when `bookings.broker_id` equals the broker. A request converts to at most one booking (`UNIQUE (booking_id)`); the broker's quote is a `booking_offers` row with `offer_type='broker_quote'` after the booking exists. Expiry job releases nothing because a request never holds a slot; only `bookings` do.
+
 ### 10.2 `job_posts` / `applications` / `agreements` — FREQ-60, `OQ-24`
 
 `job_posts`: `id`, `poster_id` FK → users, `company_id` NULL FK, `title VARCHAR(150)`, `description TEXT`, `category_id` NULL FK, `budget_minor BIGINT`, `currency`, `status` CHECK in (`draft`,`open`,`shortlisting`,`closed`,`cancelled`), `created_at`, `updated_at`. Index `(status, created_at)`.
@@ -1389,7 +1397,7 @@ Migrations are versioned, reviewed, and must have working `up` **and** `down`. O
 | 0005 | `showcase` | `work_posts`, `work_post_media`, `consent_records`, `post_engagements`, `moderation_actions` |
 | 0006 | `feedback_support` | `reviews`, `issues`, `issue_messages`, `reports`, `kb_articles` |
 | 0007 | `trust_safety` | `trusted_contacts`, `sos_events`, `user_blocks`, `risk_flags`, `user_suspensions`, `blacklist_entries` |
-| 0008 | `broker_hiring` | `broker_links`, `job_posts`, `applications`, `agreements` |
+| 0008 | `broker_hiring` | `broker_links`, `broker_requests`, `job_posts`, `applications`, `agreements` |
 | 0009 | `money` | `fee_rules`, `payments`, `payment_webhook_events`, `invoices`, `payouts`, `ledger_entries` (after payouts) |
 | 0010 | `communication` | `conversations`, `conversation_participants`, `messages`, `contact_share_consents`, `notification_preferences`, `notifications`, `notification_templates` |
 | 0011 | `platform_ops` | `activity_events`, `report_summaries`, `report_schedules`, `platform_settings`, `feature_flags`, `localization_strings`, `jobs`, `idempotency_keys`, `upload_sessions`, `surveys`, `survey_questions`, `survey_responses`, `survey_answers` |
@@ -1422,10 +1430,10 @@ Seeds are idempotent (`INSERT … ON DUPLICATE KEY UPDATE` on natural keys) so e
 
 | Ref | Question | Conservative schema default |
 |---|---|---|
-| `OQ-05` | What "limited" support scope allows | Policy allow-list table; deny until configured |
+| `OQ-05` | What "limited" support scope allows | Static read-only allow-list in `ROLES-MATRIX.md` §6; deny until the administrator enables a subset. No new role or permission. |
 | `OQ-09` | Offer/quote fields | `booking_offers` with amount, terms, visibility, expiry |
 | `OQ-10` | Which states hold a slot | `active_hold` set as listed in §6.1 |
-| `OQ-11` | No-show grace period | `platform_settings`, default 20 min |
+| `OQ-11` | No-show grace period | `platform_settings`, default 15 min |
 | `OQ-12` | Check-out expiry | `ends_at + 2 h` |
 | `OQ-13` | Late-cancellation fee | `fee_rules`; default 0 until set |
 | `OQ-16` | Verification level meanings | Level 0…3 stored; badges empty |
@@ -1467,8 +1475,8 @@ Seeds are idempotent (`INSERT … ON DUPLICATE KEY UPDATE` on natural keys) so e
 | 21 | `work_posts`, `provider_profiles` | 50 | `bookings` (`source_post_id`) | 79 | `post_engagements`, `report_summaries` |
 | 22 | *deferred — no table* (`OQ`) | 51 | `work_posts`, `company_members` | 80 | `report_summaries` |
 | 23 | `bookings`, `idempotency_keys` | 52 | `broker_links` | 81 | `verifications`, `moderation_actions`, `user_suspensions` |
-| 24 | `bookings`, `booking_offers` | 53 | `provider_profiles`, `provider_skills`, `service_areas` | 82 | `platform_settings`, `feature_flags`, `localization_strings`, `notification_templates` |
-| 25 | `bookings`, `scheduling_locks` | 54 | `booking_offers`, `broker_links` | 83 | `activity_events` |
+| 24 | `bookings`, `booking_offers` | 53 | `broker_requests`, `provider_profiles`, `provider_skills`, `service_areas` | 82 | `platform_settings`, `feature_flags`, `localization_strings`, `notification_templates` |
+| 25 | `bookings`, `scheduling_locks` | 54 | `booking_offers`, `broker_links`, `broker_requests` | 83 | `activity_events` |
 | 26 | `bookings` (`mode`, `is_remote`) | 55 | `conversations`, `messages`, `ledger_entries` | 84 | `localization_strings` |
 | 27 | `bookings`, `meeting_places` | 56 | `issues` | 85 | `idempotency_keys`, `jobs`, `upload_sessions` |
 | 28 | `bookings`, `booking_status_history` | 57 | `issues`, `issue_messages` | | |
@@ -1483,7 +1491,7 @@ Every FR from 1 to 85 is accounted for. FREQ-22 is the only deferred requirement
 | Check | Result |
 |---|---|
 | Every PDF core entity has a table | ✅ users, provider_profiles, services, availability_slots, bookings, check_ins, work_posts, work_post_media, consent_records, post_engagements, provider_follows, reviews, issues, reports, payments, messages, activity_events, report_summaries |
-| Every PDF supporting entity has a table | ✅ companies, company_members, categories, saved_places, meeting_places, broker_links, trusted_contacts, location_shares, verifications, notifications, notification_preferences, job_posts, applications, agreements, surveys (+ questions/responses), ledger_entries, payouts, report_schedules, conversations |
+| Every PDF supporting entity has a table | ✅ companies, company_members, categories, saved_places, meeting_places, broker_links, broker_requests, trusted_contacts, location_shares, verifications, notifications, notification_preferences, job_posts, applications, agreements, surveys (+ questions/responses), ledger_entries, payouts, report_schedules, conversations |
 | Every FR-inferred entity has a table | ✅ roles/permissions/user_roles, sessions, otp_codes, user_mfa, service_areas, working hours, packages/addons, offers, waiting list, status history, third-location proposals, contact consent, blocks, risk/suspension/blacklist, SOS, invoices, KB, templates, flags, localization, settings/fees, issue messages, badges, moderation, devices |
 | Money is integer minor units everywhere | ✅ no `DECIMAL`/`DOUBLE` money |
 | MySQL has no exclusion constraint, and overlap is still guaranteed | ✅ §15 mutex + generated `active_hold` + concurrency test matrix |
@@ -1497,5 +1505,5 @@ Every FR from 1 to 85 is accounted for. FREQ-22 is the only deferred requirement
 
 ---
 
-*Next Phase 1 deliverable: `API-CONTRACT.md` — resource model, endpoint catalogue, request/response shapes, error codes, pagination, versioning, Socket.IO events, and the OpenAPI source-of-truth pipeline.*
+*Next Phase 1 deliverables: `API-CONTRACT.md` (delivered in Step 1.5), `ROLES-MATRIX.md`, and `MIGRATION-PLAN.md`.*
 
