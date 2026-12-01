@@ -4,6 +4,17 @@ All Phase 1 design documents for the ServiceBook Management System backend.
 This changelog tracks documentation only; application changes are tracked through
 the `[SBMS][Phase N][step]` commit convention in the repository history.
 
+## 2026-12-01 — Phase 1, Step 1.4
+
+- Added `SCHEMA.md`: the MySQL 8 schema of record for the SBMS.
+  - 83 tables across identity, catalog, places, booking, showcase, feedback, trust, broker/hiring, money, communication, and platform domains.
+  - Fixed conventions: ASCII `CHAR(36)` UUID keys, UTC `DATETIME(3)`, `BIGINT` minor-unit money, basis-point rates, `VARCHAR` + `CHECK` state columns, `utf8mb4`.
+  - Booking overlap design without a PostgreSQL exclusion constraint: per-person `scheduling_locks` mutex, `READ COMMITTED` transaction, generated `active_hold`, `(scheduling_resource_id, active_hold, blocked_from, blocked_until)` index, and a 10-case concurrency test matrix.
+  - Spatial design without PostGIS: `POINT/POLYGON SRID 4326`, `SPATIAL INDEX`, `lat/lng` bounding-box prefilter, `ST_Distance_Sphere`, projection formula, and NFR-2 benchmark criteria.
+  - Append-only model for consent, booking history, ledger, activity and moderation, enforced by grants and triggers; consent withdrawal is a new row via `supersedes_id`.
+  - Implementation details for check-in codes, jobs/`SKIP LOCKED` worker, ledger settlement, invoices, idempotency keys, resumable uploads, surveys, and reporting summaries.
+  - 13-migration order with `up`/`down` gate, seed plan for the PDF's 7 roles and 19 permissions, closed `company_owner` mapping, and schema-level defaults for 15 open questions.
+
 ## 2026-12-01 — Phase 1, Step 1.3
 
 - Added `GAP-ANALYSIS.md`.
