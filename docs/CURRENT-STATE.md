@@ -4,7 +4,7 @@
 > **Scope:** the existing `/api` application and the clients that are meant to consume it. This document records **what exists today**, not what SBMS requires. Requirements live in [`SBMS-REQUIREMENTS-EXTRACT.md`](./SBMS-REQUIREMENTS-EXTRACT.md); the difference between the two is analysed in `GAP-ANALYSIS.md`.
 > **Method:** direct inspection of every file under `api/src`, `package.json`, `tsconfig.json`, `jest.config.js`, `eslint.config.mjs`, `ecosystem.config.js`, `.env.example`, `.gitignore`, and a read-only scan of `admin/`, `web/`, `mobile/`, `landing/`, and `SRS/`.
 > **Date:** 2026-12-01
-> **Update 2026-12-01:** the conflicts in this audit are now resolved by product-owner decisions. See [`DECISIONS.md`](./DECISIONS.md): ADR-001 (Express/MySQL/Socket.IO), ADR-002 (API-only clients, Supabase removed), ADR-004 (legacy surface frozen).
+> **Update 2026-12-01:** the conflicts in this audit are now resolved by product-owner decisions. See [`DECISIONS.md`](./DECISIONS.md): ADR-001 (Express/MySQL/Socket.IO), ADR-002 (API-only clients, Supabase removed), ADR-004 (legacy surface frozen), ADR-006 (fresh schema, no data import), ADR-007 (migrations only); execution is in [`MIGRATION-PLAN.md`](./MIGRATION-PLAN.md).
 
 ---
 
@@ -742,4 +742,4 @@ Recorded as **CQ-01** (current-state question) rather than an `OQ`, because it i
 
 ---
 
-*Next Phase 1 deliverable: `GAP-ANALYSIS.md` — map every FR/NFR to the current state, classify each as build/adapt/replace, and carry forward CS-01…CS-17 and CQ-01.*
+*Phase 1 continues with `GAP-ANALYSIS.md`, `SCHEMA.md`, `API-CONTRACT.md`, `ROLES-MATRIX.md`, and `MIGRATION-PLAN.md`; all are now complete.*

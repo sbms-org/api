@@ -4,6 +4,39 @@ All Phase 1 design documents for the ServiceBook Management System backend.
 This changelog tracks documentation only; application changes are tracked through
 the `[SBMS][Phase N][step]` commit convention in the repository history.
 
+## 2026-12-01 — Phase 1, Step 1.7
+
+- Added `MIGRATION-PLAN.md`: the Phase 2 execution plan.
+  - Fresh `sbms` database, 13 versioned migrations, 84 tables, up/down/rollback drill, and a mandatory Phase 2 entry checklist.
+  - MySQL 8.0.17+ prerequisites, canonical `DB_*` configuration, database users/privileges, secret removals, and the append-only privilege model.
+  - Exact migration order and dependency rules, including the circular `bookings.offer_id` and `bookings.source_post_id` constraints.
+  - Seed plan for 7 roles, 19 permissions, 69 grants, 4 root categories plus `uncategorized`, settings, an inactive fee rule, and notification/localization defaults.
+  - One-time bootstrap administrator command; no seeded user or committed password.
+  - Legacy cutover without data migration or a shared DataSource; `LEGACY_PM_ENABLED=false` in every SBMS deployment.
+  - Supabase removal boundary and per-domain Phase 5 dependency matrix.
+  - Verification/CI matrix, failure recovery table, and traceability to the FRs and infrastructure gaps.
+- Added `DECISIONS.md` ADR-006 and ADR-007:
+  - ADR-006: fresh MySQL schema, no legacy table reuse, no automatic legacy/Supabase data import.
+  - ADR-007: TypeORM migrations are the only schema authority; `synchronize` is always false.
+- Corrected `SCHEMA.md` migration metadata:
+  - `companies` moved into migration `0001` because `user_roles.company_id` references it; `0002` now starts with `company_members`.
+  - `0012` creates append-only triggers only; the runtime privilege script is a separate database-owner action.
+  - `0013` records the exact 69-row RBAC seed and 4 root categories plus `uncategorized`.
+  - `activity_events` is non-partitioned in v1 so its `actor_id` foreign key stays valid; monthly archive is the retention path, with partitioning deferred.
+  - `report_summaries` provider/category sentinel columns are documented as non-FK values.
+  - The seed section now states that no user rows are seeded and the first administrator is bootstrapped.
+- Corrected `ROLES-MATRIX.md`:
+  - The first administrator comes from the bootstrap command, not a seed row.
+  - The legacy role mapping applies only to a separately commissioned import; the default path has no backfill.
+  - Removed the invented 20 saved-place limit; abuse is handled by rate limits.
+  - Gate status now records `MIGRATION-PLAN.md` as complete.
+- Corrected `API-CONTRACT.md`:
+  - `for_client` authority is an accepted `broker_requests` row or `bookings.broker_id`, never a roster link alone.
+  - The active role is UI/audit only and never narrows effective grants (`CQ-06`).
+  - `CQ-02` payout authorization is confirmed in `ROLES-MATRIX.md`.
+  - The Gate 1 status reflects the complete design set.
+- No code, migration, or database change is part of this step.
+
 ## 2026-12-01 — Phase 1, Step 1.6
 
 - Added `ROLES-MATRIX.md`: the authorization design of record.

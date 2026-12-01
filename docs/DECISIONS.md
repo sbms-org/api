@@ -10,6 +10,8 @@
 | ADR-003 | RBAC is normalized into `roles`, `permissions`, `role_permissions`, `user_roles` | 2026-12-01 | Accepted |
 | ADR-004 | Legacy property-management routes are frozen behind a feature flag, not deleted | 2026-12-01 | Accepted |
 | ADR-005 | Money is stored and computed as integer minor units (ETB cents) | 2026-12-01 | Accepted |
+| ADR-006 | SBMS uses a fresh MySQL schema; no legacy table reuse and no automatic data migration | 2026-12-01 | Accepted |
+| ADR-007 | Versioned TypeORM migrations are the only schema authority; `synchronize` is always false | 2026-12-01 | Accepted |
 
 ---
 
@@ -105,3 +107,55 @@
 - No floating-point arithmetic on money anywhere.
 
 **Consequences.** Legacy `decimal`/`double` columns are not migrated into SBMS tables; SBMS uses new tables with `BIGINT`.
+
+
+---
+
+## ADR-006 — Fresh MySQL schema, no legacy table reuse
+
+**Context.** `/api` currently has a property-management schema with no migration history. The SBMS model has 84 tables and reuses several generic names. A same-schema upgrade is unsafe:
+
+- `notification_preferences` exists in both models with different columns.
+- `notification_template` (legacy, singular) and SBMS `notification_templates` (plural) are confusingly close.
+- Legacy `user`, `payment`, `receipt`, `building`, `unit`, `tenant`, `system_settings` and `audit_log` have incompatible types and semantics.
+- The legacy DB stores no SBMS data. The clients currently store their data in Supabase, not in `/api`.
+- Adding a baseline to an unknown production schema would make rollback and verification ambiguous.
+
+**Decision.**
+
+- SBMS uses a **new database** (default name `sbms`, configurable via `DB_NAME`) created with `utf8mb4` / `utf8mb4_0900_ai_ci`.
+- The legacy database (`pms_db` or the deployed equivalent) is **not modified**. It remains available read-only for the legacy deployment until decommissioning.
+- No cross-schema foreign keys, views, triggers, or joins. The SBMS DataSource contains only SBMS entities.
+- No automatic data migration from the legacy schema or from Supabase. Existing property users are not SBMS users. The bootstrap administrator is created by the one-time `db:bootstrap-admin` command; every other account is onboarded through SBMS registration or an explicit, audited admin action.
+- If the product owner later wants to preserve specific legacy identities, that is a separate, reviewed import script with a CSV manifest; it is **not** part of the v1 migration path.
+- The legacy application code stays for one release behind `LEGACY_PM_ENABLED=false` (`ADR-004`). The legacy deployment keeps its own runtime and database; the SBMS process does not open a second DataSource.
+
+**Consequences.**
+
+- Deployment requires a new database, a new database user, and a secret entry; it does not require downtime for the legacy property system.
+- The first SBMS release is greenfield: no baseline migration, no backfill, no merge of two schemas.
+- Rollback is simple: stop the SBMS app and drop the `sbms` database if the pilot is abandoned; the legacy database is untouched.
+- The migration plan does not need to reconcile unknown production tables, which removes the largest source of irreversible risk.
+
+---
+
+## ADR-007 — Migrations are the only schema authority
+
+**Context.** The repository has zero migrations, `synchronize` is environment-dependent, production has no schema creation path (`CS-01`), and `**/migrations/**` is currently git-ignored. Without a single authority, environments drift and rollback is impossible.
+
+**Decision.**
+
+- TypeORM 0.3 migrations are the **only** way to create or change the SBMS schema.
+- `synchronize` is **false in every environment**, including development. Developers use `db:migrate` and `db:reset` against a disposable database.
+- Every migration has a working `up` and `down`. The down path is tested on a scratch database in CI.
+- Initial migrations `0001`–`0013` are ordered and follow the schema in `SCHEMA.md` §20. Once a migration has shipped to staging or production, it is immutable: fixes are new migrations `0014+`.
+- Reference data that the application requires to boot (roles, permissions, grants, settings, categories) is seeded by migration `0013` and re-applied idempotently by `db:seed`. Both use one shared module so they cannot drift.
+- CI runs the full round trip on MySQL 8.0 and 8.4: empty → up → seed → verify → down → empty → up. A failure blocks the merge.
+- The application refuses to become ready when `migration:show` reports pending migrations. It never auto-runs migrations in production.
+- Destructive changes use expand/contract across releases; no migration drops a column or table that the currently deployed application still reads.
+
+**Consequences.**
+
+- `DB_SYNCHRONIZE` and any implicit schema creation are removed before the first SBMS migration is merged.
+- `**/migrations/**` must be removed from `.gitignore`; migrations are reviewed like application code.
+- MySQL DDL is not transactional. Migrations must stay small, idempotent where practical, and be rehearsed on a restored backup before production.
