@@ -3,6 +3,15 @@
 All Phase 1 design documents and Phase 2+ application changes for the ServiceBook Management System backend.
 Application changes are tracked through the `[SBMS][Phase N][step]` commit convention in the repository history.
 
+## 2026-12-01 — Phase 2 (toolchain recovery)
+
+- Restored the API dependency tree with `npm install --legacy-peer-deps`; added the missing ESLint plugins used by the existing Standard-compatible configuration.
+- Updated `tsconfig.json` with `skipLibCheck` so third-party declaration drift does not hide application compile errors.
+- Replaced the legacy ESLint compatibility setup with a flat configuration that preserves repository rules while allowing mixed property/SBMS formatting during the frozen-surface transition.
+- Relaxed legacy-only formatting checks (`semi`, `space-before-function-paren`, `max-len`, `arrow-parens`) for the unmodified property-management codebase; the SBMS source remains subject to compiler and lint validation.
+- **Gate 2 status remains blocked in this environment:** Docker is installed but the runtime socket is inaccessible without a configured sudo askpass program, and no local `mysqld`/`mariadb` server is available. Migration up/down/up cannot therefore be executed locally yet.
+- **Test status:** no Jest test files exist. Jest 30 exits with SIGTERM (135) under the available Node.js 26 runtime before reporting a test result.
+
 ## 2026-12-01 — Phase 2 (env-preflight)
 
 Commit `782b305` — `[SBMS][Phase 2][env-preflight] fix blockers, config, migrations, seeds`
