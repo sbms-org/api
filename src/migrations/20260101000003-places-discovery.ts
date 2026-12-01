@@ -5,7 +5,8 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  *
  * Tables: saved_places, meeting_places, provider_follows
  *
- * Spatial note: POINT NOT NULL SRID 4326 columns get SPATIAL INDEX.
+ * Geospatial note: coordinates use indexed latitude/longitude columns for
+ * MySQL-compatible managed engines without spatial-type support.
  * Depends on: 0001 (users), 0002 (provider_profiles)
  */
 export class PlacesDiscovery20260101000003 implements MigrationInterface {
@@ -25,15 +26,13 @@ export class PlacesDiscovery20260101000003 implements MigrationInterface {
         \`landmark\`     VARCHAR(200) NULL,
         \`lat\`          DECIMAL(10,7) NOT NULL DEFAULT 0,
         \`lng\`          DECIMAL(10,7) NOT NULL DEFAULT 0,
-        \`location\`     POINT        NOT NULL COMMENT 'SRID 4326',
-        \`point\`        POINT        NULL COMMENT 'canonical SRID 4326 alias',
         \`is_default\`   TINYINT(1)   NOT NULL DEFAULT 0,
         \`created_at\`   DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
         \`updated_at\`   DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
         \`deleted_at\`   DATETIME(3)  NULL,
         PRIMARY KEY (\`id\`),
-        SPATIAL KEY \`sx_saved_location\` (\`location\`),
         KEY \`idx_saved_user\` (\`user_id\`, \`deleted_at\`),
+        KEY \`idx_saved_geo\` (\`lat\`, \`lng\`),
         CONSTRAINT \`fk_sp_user\` FOREIGN KEY (\`user_id\`) REFERENCES \`users\`(\`id\`) ON DELETE CASCADE
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
     `);
@@ -51,8 +50,6 @@ export class PlacesDiscovery20260101000003 implements MigrationInterface {
         \`category\`         VARCHAR(40)  NOT NULL DEFAULT 'other',
         \`lat\`              DECIMAL(10,7) NOT NULL DEFAULT 0,
         \`lng\`              DECIMAL(10,7) NOT NULL DEFAULT 0,
-        \`location\`         POINT         NOT NULL COMMENT 'SRID 4326',
-        \`point\`            POINT         NULL COMMENT 'canonical SRID 4326 alias',
         \`city\`             VARCHAR(100)  NULL,
         \`address_text\`     VARCHAR(255)  NULL,
         \`safety_notes\`     TEXT          NULL,
@@ -62,8 +59,8 @@ export class PlacesDiscovery20260101000003 implements MigrationInterface {
         \`created_at\`       DATETIME(3)   NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
         \`updated_at\`       DATETIME(3)   NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
         PRIMARY KEY (\`id\`),
-        SPATIAL KEY \`sx_meeting_location\` (\`location\`),
         KEY \`idx_meeting_active\` (\`is_active\`, \`category\`),
+        KEY \`idx_meeting_geo\` (\`lat\`, \`lng\`),
         CONSTRAINT \`chk_meeting_category\` CHECK (\`category\` IN ('cafe','market','mall','landmark','public_space','other'))
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
     `);

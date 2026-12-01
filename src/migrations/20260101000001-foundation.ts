@@ -149,9 +149,16 @@ export class Foundation20260101000001 implements MigrationInterface {
     // Add owner_id FK on companies after users exists
     await queryRunner.query(`
       ALTER TABLE \`companies\`
-        ADD COLUMN \`owner_id\` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NULL AFTER \`id\`,
-        ADD KEY \`idx_companies_owner\` (\`owner_id\`),
-        ADD CONSTRAINT \`fk_companies_owner\` FOREIGN KEY (\`owner_id\`) REFERENCES \`users\`(\`id\`) ON DELETE RESTRICT
+        ADD COLUMN \`owner_id\` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NULL AFTER \`id\`
+    `);
+    await queryRunner.query(`
+      ALTER TABLE \`companies\`
+        ADD KEY \`idx_companies_owner\` (\`owner_id\`)
+    `);
+    await queryRunner.query(`
+      ALTER TABLE \`companies\`
+        ADD CONSTRAINT \`fk_companies_owner\`
+        FOREIGN KEY (\`owner_id\`) REFERENCES \`users\`(\`id\`) ON DELETE RESTRICT
     `);
 
     // -----------------------------------------------------------------------
@@ -163,7 +170,7 @@ export class Foundation20260101000001 implements MigrationInterface {
         \`user_id\`     CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
         \`role_id\`     CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
         \`company_id\`  CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NULL,
-        \`scope_key\`   VARCHAR(37) GENERATED ALWAYS AS (COALESCE(\`company_id\`, '')) STORED NOT NULL,
+        \`scope_key\`   VARCHAR(37) NOT NULL DEFAULT '',
         \`granted_by\`  CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NULL,
         \`granted_at\`  DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
         \`expires_at\`  DATETIME(3) NULL,
@@ -171,6 +178,7 @@ export class Foundation20260101000001 implements MigrationInterface {
         PRIMARY KEY (\`id\`),
         UNIQUE KEY \`uq_user_roles\` (\`user_id\`, \`role_id\`, \`scope_key\`),
         KEY \`idx_user_roles_company\` (\`company_id\`, \`role_id\`),
+        CONSTRAINT \`chk_ur_scope_key\` CHECK (\`scope_key\` = COALESCE(\`company_id\`, '')),
         CONSTRAINT \`fk_ur_user\`      FOREIGN KEY (\`user_id\`)    REFERENCES \`users\`(\`id\`)     ON DELETE CASCADE,
         CONSTRAINT \`fk_ur_role\`      FOREIGN KEY (\`role_id\`)    REFERENCES \`roles\`(\`id\`)     ON DELETE RESTRICT,
         CONSTRAINT \`fk_ur_company\`   FOREIGN KEY (\`company_id\`) REFERENCES \`companies\`(\`id\`) ON DELETE CASCADE,
@@ -292,7 +300,9 @@ export class Foundation20260101000001 implements MigrationInterface {
     await queryRunner.query(`DROP TABLE IF EXISTS \`otp_codes\``);
     await queryRunner.query(`DROP TABLE IF EXISTS \`sessions\``);
     await queryRunner.query(`DROP TABLE IF EXISTS \`user_roles\``);
-    await queryRunner.query(`ALTER TABLE \`companies\` DROP FOREIGN KEY \`fk_companies_owner\`, DROP COLUMN \`owner_id\``);
+    await queryRunner.query(`ALTER TABLE \`companies\` DROP FOREIGN KEY \`fk_companies_owner\``);
+    await queryRunner.query(`ALTER TABLE \`companies\` DROP INDEX \`idx_companies_owner\``);
+    await queryRunner.query(`ALTER TABLE \`companies\` DROP COLUMN \`owner_id\``);
     await queryRunner.query(`DROP TABLE IF EXISTS \`companies\``);
     await queryRunner.query(`DROP TABLE IF EXISTS \`users\``);
     await queryRunner.query(`DROP TABLE IF EXISTS \`role_permissions\``);

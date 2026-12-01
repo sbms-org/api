@@ -1,7 +1,7 @@
 # SBMS Database Schema (MySQL 8)
 
 > **Status:** Phase 1, Step 1.4 deliverable.
-> **Engine:** MySQL **8.0.17+** (required for enforced `CHECK`, `SRID`-restricted spatial columns, and `SKIP LOCKED`), InnoDB only.
+> **Engine:** MySQL-compatible InnoDB. The design uses enforced `CHECK` constraints and `SKIP LOCKED`; coordinates use indexed latitude/longitude columns so managed engines without spatial types remain supported.
 > **Decisions applied:** [`DECISIONS.md`](./DECISIONS.md) ADR-001…ADR-007. Features are from [`SBMS-REQUIREMENTS-EXTRACT.md`](./SBMS-REQUIREMENTS-EXTRACT.md); waves are from [`GAP-ANALYSIS.md`](./GAP-ANALYSIS.md); execution is in [`MIGRATION-PLAN.md`](./MIGRATION-PLAN.md).
 > **No code, migration, or database is created by this step.** This is the design of record that Phase 2 migrations must implement.
 
@@ -169,12 +169,12 @@ No invented permissions. Adding one requires an ADR.
 | `user_id` | `CHAR(36)` | NOT NULL, FK → `users.id` ON DELETE CASCADE |
 | `role_id` | `CHAR(36)` | NOT NULL, FK → `roles.id` ON DELETE RESTRICT |
 | `company_id` | `CHAR(36)` | NULL, FK → `companies.id` ON DELETE CASCADE |
-| `scope_key` | `CHAR(36)` | GENERATED `COALESCE(company_id, '')` STORED |
+| `scope_key` | `VARCHAR(37)` | NOT NULL; application-maintained as `company_id` or `''` when global; CHECK enforces equality |
 | `granted_by` | `CHAR(36)` | NULL, FK → `users.id` ON DELETE SET NULL |
 | `granted_at` | `DATETIME(3)` | NOT NULL |
 | `expires_at` | `DATETIME(3)` | NULL |
 
-**Indexes.** `UNIQUE (user_id, role_id, scope_key)` (avoids MySQL's multiple-NULL uniqueness gap), `idx_user_roles_company (company_id, role_id)`.
+**Indexes.** `UNIQUE (user_id, role_id, scope_key)` (avoids MySQL's multiple-NULL uniqueness gap), `idx_user_roles_company (company_id, role_id)`. `scope_key` is materialized by each role-grant write rather than generated because TiDB cannot combine the generated-column dependency with the `company_id` foreign key.
 
 Authorization loads all active roles (no `expires_at` or in the future, company-scoped grants require active membership), builds the set of `(permission, scope)` grants, and authorizes when any grant's scope satisfies the object-level policy. A session carries `active_role_id` for UI and audit, but it never narrows the account's actual grants. The full algorithm and object policies are in `ROLES-MATRIX.md` §5 and §7.
 
@@ -299,9 +299,8 @@ Seeds: the four PDF roots `personal_beauty`, `home_technical`, `professional_edu
 | `bio` | `TEXT` | NULL |
 | `years_experience` | `TINYINT UNSIGNED` | NULL |
 | `languages` | `JSON` | NOT NULL DEFAULT `[]` (ISO codes) |
-| `home_point` | `POINT SRID 4326` | NOT NULL |
-| `home_lat` | `DECIMAL(9,6)` | NOT NULL |
-| `home_lng` | `DECIMAL(9,6)` | NOT NULL |
+| `home_lat` | `DECIMAL(10,7)` | NULL until supplied |
+| `home_lng` | `DECIMAL(10,7)` | NULL until supplied |
 | `service_radius_m` | `INT UNSIGNED` | NOT NULL DEFAULT 5000, CHECK > 0 |
 | `travel_buffer_before_min` | `SMALLINT UNSIGNED` | NOT NULL DEFAULT 15 |
 | `travel_buffer_after_min` | `SMALLINT UNSIGNED` | NOT NULL DEFAULT 15 |
@@ -314,7 +313,7 @@ Seeds: the four PDF roots `personal_beauty`, `home_technical`, `professional_edu
 | `accepting_bookings` | `TINYINT(1)` | NOT NULL DEFAULT 1 |
 | `created_at` / `updated_at` | `DATETIME(3)` | NOT NULL |
 
-**Indexes.** `SPATIAL INDEX sx_provider_home (home_point)`, `idx_provider_geo (home_lat, home_lng)`, `idx_provider_rank (is_public, accepting_bookings, rating_avg)`, `idx_provider_company (company_id)`.
+**Indexes.** `idx_provider_geo (home_lat, home_lng)`, `idx_provider_rank (is_public, accepting_bookings, rating_avg)`, `idx_provider_company (company_id)`.
 
 `rating_avg`, `rating_count`, `completion_rate` and `response_score` are **denormalised read models** updated transactionally after a review/booking closes. `report_summaries` remains the authoritative aggregate for reconciliation; these columns are for ranking only.
 
@@ -333,20 +332,19 @@ Seeds: the four PDF roots `personal_beauty`, `home_technical`, `professional_edu
 | `id` | `CHAR(36)` | PK |
 | `provider_id` | `CHAR(36)` | NOT NULL, FK → `provider_profiles.id` ON DELETE CASCADE |
 | `kind` | `VARCHAR(10)` | NOT NULL; CHECK in (`radius`,`polygon`) |
-| `center_point` | `POINT SRID 4326` | NULL for polygon |
 | `center_lat` / `center_lng` | `DECIMAL(9,6)` | NULL for polygon |
 | `radius_m` | `INT UNSIGNED` | NULL for polygon |
-| `boundary` | `POLYGON SRID 4326` | NULL for radius |
+| `boundary_geojson` | `JSON` | GeoJSON polygon; NULL for radius |
 | `bbox_min_lat` / `bbox_max_lat` | `DECIMAL(9,6)` | NULL; polygon bounding box |
 | `bbox_min_lng` / `bbox_max_lng` | `DECIMAL(9,6)` | NULL; polygon bounding box |
 | `is_default` | `TINYINT(1)` | NOT NULL DEFAULT 0 |
 | `created_at` | `DATETIME(3)` | NOT NULL |
 
-**Constraints.** `CHECK ((kind='radius' AND center_point IS NOT NULL AND radius_m > 0 AND boundary IS NULL) OR (kind='polygon' AND boundary IS NOT NULL AND center_point IS NULL))`.
+**Constraints.** `CHECK ((kind='radius' AND center_lat IS NOT NULL AND center_lng IS NOT NULL AND radius_m > 0 AND boundary_geojson IS NULL) OR (kind='polygon' AND boundary_geojson IS NOT NULL AND center_lat IS NULL AND center_lng IS NULL))`.
 
 **Indexes.** `idx_area_provider (provider_id, is_default)`, `idx_area_bbox (bbox_min_lat, bbox_max_lat, bbox_min_lng, bbox_max_lng)`.
 
-> MySQL requires every `SPATIAL INDEX` column to be `NOT NULL`, and `boundary` is null for radius areas. Polygon areas are therefore prefiltered through the indexed bounding-box columns and then confirmed with `ST_Contains(boundary, point)`. A separate polygon-only child table with a spatial index is the optimisation if profiling shows it is needed.
+> Candidate locations are prefiltered through the indexed bounding-box columns. Radius areas use the Haversine distance formula; polygon areas store GeoJSON and are confirmed with a point-in-polygon check in the service layer.
 
 A provider may have several areas; `is_default` picks the home area. The profile `service_radius_m` remains the fast default used by search; explicit areas override it.
 
@@ -469,11 +467,11 @@ Both are snapshotted into the booking price at confirmation; later edits never c
 
 ### 5.1 `saved_places` — FREQ-19
 
-`id` PK, `user_id` FK cascade, `label VARCHAR(60)`, `point POINT SRID 4326 NOT NULL`, `lat DECIMAL(9,6)`, `lng DECIMAL(9,6)`, `landmark VARCHAR(200)`, `address_text VARCHAR(255)`, `is_default TINYINT(1)`, `created_at`, `updated_at`, `deleted_at`. Indexes: `idx_saved_user (user_id, deleted_at)`, `SPATIAL INDEX sx_saved_point (point)`. A user's exact addresses are visible only to that user and to a provider **after** a booking is confirmed (BR-04).
+`id` PK, `user_id` FK cascade, `label VARCHAR(60)`, `lat DECIMAL(10,7) NOT NULL`, `lng DECIMAL(10,7) NOT NULL`, `landmark VARCHAR(200)`, `address_text VARCHAR(255)`, `is_default TINYINT(1)`, `created_at`, `updated_at`, `deleted_at`. Indexes: `idx_saved_user (user_id, deleted_at)`, `idx_saved_geo (lat, lng)`. A user's exact addresses are visible only to that user and to a provider **after** a booking is confirmed (BR-04).
 
 ### 5.2 `meeting_places` — FREQ-32, 33
 
-`id` PK, `name VARCHAR(150)`, `category VARCHAR(40)` CHECK in (`cafe`,`market`,`mall`,`landmark`,`public_space`,`other`), `point POINT SRID 4326 NOT NULL`, `lat`, `lng`, `address_text`, `safety_notes TEXT`, `is_verified_safe TINYINT(1)`, `active TINYINT(1)`, `created_at`, `updated_at`. Indexes: `SPATIAL INDEX sx_meeting_point (point)`, `idx_meeting_active (active, category)`. Curated and admin-managed; external map results are **not** persisted here unless an administrator verifies them.
+`id` PK, `name VARCHAR(150)`, `category VARCHAR(40)` CHECK in (`cafe`,`market`,`mall`,`landmark`,`public_space`,`other`), `lat DECIMAL(10,7) NOT NULL`, `lng DECIMAL(10,7) NOT NULL`, `address_text`, `safety_notes TEXT`, `is_verified_safe TINYINT(1)`, `active TINYINT(1)`, `created_at`, `updated_at`. Indexes: `idx_meeting_active (active, category)`, `idx_meeting_geo (lat, lng)`. Curated and admin-managed; external map results are **not** persisted here unless an administrator verifies them.
 
 ### 5.3 `provider_follows` — FREQ-20
 
@@ -501,8 +499,7 @@ Both are snapshotted into the booking price at confirmation; later edits never c
 | `mode` | `VARCHAR(16)` | NOT NULL; CHECK in (`provider_comes`,`client_goes`,`third_location`) |
 | `is_remote` | `TINYINT(1)` | NOT NULL DEFAULT 0 |
 | `status` | `VARCHAR(16)` | NOT NULL DEFAULT `requested`; CHECK in (`requested`,`offered`,`confirmed`,`on_the_way`,`arrived`,`in_progress`,`completed`,`settled`,`declined`,`expired`,`cancelled`,`no_show`,`disputed`) |
-| `location` | `POINT SRID 4326` | NULL only when `is_remote=1` |
-| `lat` / `lng` | `DECIMAL(9,6)` | NULL only when `is_remote=1` |
+| `lat` / `lng` | `DECIMAL(10,7)` | NULL only when `is_remote=1` |
 | `landmark` | `VARCHAR(200)` | NULL |
 | `address_text` | `VARCHAR(255)` | NULL (hidden until confirmed) |
 | `meeting_place_id` | `CHAR(36)` | NULL, FK → `meeting_places.id` ON DELETE SET NULL |
@@ -530,7 +527,7 @@ Both are snapshotted into the booking price at confirmation; later edits never c
 | `active_hold` | `TINYINT` | GENERATED `CASE WHEN status IN ('requested','offered','confirmed','on_the_way','arrived','in_progress','disputed') THEN 1 ELSE 0 END` STORED (`OQ-10`) |
 | `created_at` / `updated_at` | `DATETIME(3)` | NOT NULL |
 
-**Constraints.** `CHECK (ends_at > starts_at)`, `CHECK (blocked_until > blocked_from)`, `CHECK (is_remote = 1 OR location IS NOT NULL)`, `UNIQUE (client_id, idempotency_key)`.
+**Constraints.** `CHECK (ends_at > starts_at)`, `CHECK (blocked_until > blocked_from)`, `CHECK (is_remote = 1 OR (lat IS NOT NULL AND lng IS NOT NULL))`, `UNIQUE (client_id, idempotency_key)`.
 
 **Indexes.**
 - `idx_bookings_overlap (scheduling_resource_id, active_hold, blocked_from, blocked_until)` — the conflict query.
@@ -539,7 +536,7 @@ Both are snapshotted into the booking price at confirmation; later edits never c
 - `idx_bookings_status (status, starts_at)`.
 - `idx_bookings_source_post (source_post_id)`.
 - `idx_bookings_broker (broker_id, created_at)`.
-- `idx_bookings_lat_lng (lat, lng)` for coarse geographic reporting. A spatial index is **not** declared because remote bookings have `location = NULL` and MySQL requires spatial-indexed columns to be `NOT NULL`.
+- `idx_bookings_lat_lng (lat, lng)` for coarse geographic filtering and reporting.
 
 **Snapshot rule.** `price_minor`, `travel_fee_minor`, `buffer_*` and `mode` are copied at creation/confirmation. Editing the service later never mutates an existing booking. `total_minor` is generated so it cannot drift.
 
@@ -578,11 +575,11 @@ Multiple offers per booking are allowed. Accepting one sets `bookings.offer_id`,
 
 ### 6.4 `booking_status_history` — FREQ-31 — append-only
 
-`id CHAR(36)` PK, `booking_id` FK cascade, `from_status VARCHAR(16) NULL`, `to_status VARCHAR(16) NOT NULL`, `actor_id CHAR(36) NULL`, `reason VARCHAR(500) NULL`, `metadata JSON NULL`, `occurred_at DATETIME(3) NOT NULL`. Index `(booking_id, occurred_at)`. No `updated_at`. A `BEFORE UPDATE`/`BEFORE DELETE` trigger rejects mutation (§9). Every state transition is written here, and `activity_events` records the same transition for platform reporting. The API projects this table only to the booking's parties, assigned staff, broker, and support/administrator.
+`id CHAR(36)` PK, `booking_id` FK cascade, `from_status VARCHAR(16) NULL`, `to_status VARCHAR(16) NOT NULL`, `actor_id CHAR(36) NULL`, `reason VARCHAR(500) NULL`, `metadata JSON NULL`, `occurred_at DATETIME(3) NOT NULL`. Index `(booking_id, occurred_at)`. No `updated_at`. The app database user cannot update or delete this row; MySQL adds a trigger as defence in depth (§17). Every state transition is written here, and `activity_events` records the same transition for platform reporting. The API projects this table only to the booking's parties, assigned staff, broker, and support/administrator.
 
 ### 6.5 `third_location_proposals` — FREQ-33
 
-`id` PK, `booking_id` FK cascade, `round TINYINT UNSIGNED`, `proposed_by` FK → users, `meeting_place_id` NULL FK, `point POINT SRID 4326 NULL`, `lat`/`lng`, `note VARCHAR(500)`, `status` CHECK in (`proposed`,`accepted`,`rejected`,`superseded`), `responded_by` NULL, `responded_at` NULL, `created_at`. `UNIQUE (booking_id, round, proposed_by)`. Index `(booking_id, status)`. The booking is locked to the place only when **both** parties accept (the latest accepted proposal); a counter-proposal supersedes the previous one.
+`id` PK, `booking_id` FK cascade, `round TINYINT UNSIGNED`, `proposed_by` FK → users, `meeting_place_id` NULL FK, `lat`/`lng DECIMAL(10,7) NULL`, `note VARCHAR(500)`, `status` CHECK in (`proposed`,`accepted`,`rejected`,`superseded`), `responded_by` NULL, `responded_at` NULL, `created_at`. `UNIQUE (booking_id, round, proposed_by)`. Index `(booking_id, status)`. The booking is locked to the place only when **both** parties accept (the latest accepted proposal); a counter-proposal supersedes the previous one.
 
 ### 6.6 `recurring_bookings` — FREQ-29
 
@@ -603,7 +600,6 @@ Multiple offers per booking are allowed. Accepting one sets `bookings.offer_id`,
 | `expires_at` | `DATETIME(3)` | NOT NULL |
 | `attempts` | `TINYINT UNSIGNED` | NOT NULL DEFAULT 0 |
 | `used_at` | `DATETIME(3)` | NULL |
-| `point` | `POINT SRID 4326` | NULL |
 | `lat` / `lng` | `DECIMAL(9,6)` | NULL |
 | `evidence_key` | `VARCHAR(255)` | NULL (remote-service proof, BR-29) |
 | `created_at` | `DATETIME(3)` | NOT NULL |
@@ -614,7 +610,7 @@ Multiple offers per booking are allowed. Accepting one sets `bookings.offer_id`,
 
 ### 6.9 `location_shares` — FREQ-35, 71, NFR-17
 
-`id` PK, `booking_id` FK cascade, `user_id` FK cascade (sharer), `status` CHECK in (`active`,`ended`,`expired`), `last_point POINT SRID 4326 NULL`, `last_lat`/`last_lng`, `last_at DATETIME(3)`, `started_at`, `ended_at`, `created_at`. Index `(booking_id, status)`, `(user_id, status)`. Only one active share per booking per user (`active_key` generated unique). The API never returns historical points; `last_point` is overwritten and cleared when the share ends at check-in (BR-05, NFR-9).
+`id` PK, `booking_id` FK cascade, `user_id` FK cascade (sharer), `status` CHECK in (`active`,`ended`,`expired`), `last_lat`/`last_lng DECIMAL(10,7) NULL`, `last_at DATETIME(3)`, `started_at`, `ended_at`, `created_at`. Index `(booking_id, status)`, `(user_id, status)`. Only one active share per booking per user (`active_key` generated unique). The API never returns historical coordinates; `last_lat`/`last_lng` are overwritten and cleared when the share ends at check-in (BR-05, NFR-9).
 
 ---
 ---
@@ -759,7 +755,7 @@ Raising an issue on an active booking moves it to `disputed` in the same transac
 
 ### 9.2 `sos_events` — FREQ-72
 
-`id` PK, `booking_id` NULL FK set null, `user_id` FK → users, `point POINT SRID 4326 NULL`, `lat`/`lng`, `status` CHECK in (`open`,`acknowledged`,`resolved`,`false_alarm`), `triggered_at`, `acknowledged_at`, `acknowledged_by`, `resolved_at`, `resolved_by`, `notes`, `created_at`. Index `(status, triggered_at DESC)`, `(user_id, created_at DESC)`. Dispatch to trusted contacts and support is a critical notification (NFR-16) and a high-priority job, not an in-request side effect.
+`id` PK, `booking_id` NULL FK set null, `user_id` FK → users, `lat`/`lng DECIMAL(10,7) NULL`, `status` CHECK in (`open`,`acknowledged`,`resolved`,`false_alarm`), `triggered_at`, `acknowledged_at`, `acknowledged_by`, `resolved_at`, `resolved_by`, `notes`, `created_at`. Index `(status, triggered_at DESC)`, `(user_id, created_at DESC)`. Dispatch to trusted contacts and support is a critical notification (NFR-16) and a high-priority job, not an in-request side effect.
 
 ### 9.3 `user_blocks` — FREQ-73
 
@@ -790,7 +786,7 @@ Raising an issue on an active booking moves it to `disputed` in the same transac
 
 A broker request is the client's pre-booking intent: it exists before a provider or service is selected, so it cannot be a `bookings` row (both `provider_id` and `service_id` are `NOT NULL` there). `bookings.broker_id` still records the broker on the resulting booking.
 
-`id` PK, `client_id` FK → users, `broker_id` FK → users, `category_id` NULL FK → categories, `service_id` NULL FK → services, `description VARCHAR(1000)`, `desired_from DATETIME(3)`, `desired_to DATETIME(3)`, `location POINT SRID 4326 NULL`, `lat`/`lng DECIMAL(9,6) NULL`, `landmark VARCHAR(200)`, `status` CHECK in (`requested`,`accepted`,`suggested`,`quoted`,`booked`,`declined`,`cancelled`,`expired`), `booking_id` NULL FK → bookings, `created_at`, `updated_at`. Index `(broker_id, status, created_at)`, `(client_id, created_at)`, `(status, desired_from)`.
+`id` PK, `client_id` FK → users, `broker_id` FK → users, `category_id` NULL FK → categories, `service_id` NULL FK → services, `description VARCHAR(1000)`, `desired_from DATETIME(3)`, `desired_to DATETIME(3)`, `lat`/`lng DECIMAL(10,7) NULL`, `landmark VARCHAR(200)`, `status` CHECK in (`requested`,`accepted`,`suggested`,`quoted`,`booked`,`declined`,`cancelled`,`expired`), `booking_id` NULL FK → bookings, `created_at`, `updated_at`. Index `(broker_id, status, created_at)`, `(client_id, created_at)`, `(status, desired_from)`.
 
 **Rules.** `for_client` authority applies only while this row is `accepted`/`suggested`/`quoted` for the acting broker, or when `bookings.broker_id` equals the broker. A request converts to at most one booking (`UNIQUE (booking_id)`); the broker's quote is a `booking_offers` row with `offer_type='broker_quote'` after the booking exists. Expiry job releases nothing because a request never holds a slot; only `bookings` do.
 
@@ -1030,14 +1026,14 @@ CREATE TABLE user_roles (
   user_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
   role_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
   company_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NULL,
-  scope_key CHAR(36) CHARACTER SET ascii COLLATE ascii_bin
-    GENERATED ALWAYS AS (COALESCE(company_id, '')) STORED,
+  scope_key VARCHAR(37) NOT NULL DEFAULT '',
   granted_by CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NULL,
   granted_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   expires_at DATETIME(3) NULL,
   PRIMARY KEY (id),
   UNIQUE KEY uq_user_role_scope (user_id, role_id, scope_key),
   KEY idx_user_roles_company (company_id, role_id),
+  CONSTRAINT chk_ur_scope_key CHECK (scope_key = COALESCE(company_id, '')),
   CONSTRAINT fk_ur_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
   CONSTRAINT fk_ur_role FOREIGN KEY (role_id) REFERENCES roles(id) ON DELETE RESTRICT,
   CONSTRAINT fk_ur_company FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE
@@ -1057,7 +1053,6 @@ CREATE TABLE bookings (
   mode VARCHAR(16) NOT NULL,
   is_remote TINYINT(1) NOT NULL DEFAULT 0,
   status VARCHAR(16) NOT NULL DEFAULT 'requested',
-  location POINT SRID 4326 NULL,
   lat DECIMAL(9,6) NULL,
   lng DECIMAL(9,6) NULL,
   starts_at DATETIME(3) NOT NULL,
@@ -1237,49 +1232,40 @@ Any hit at step 3 or 4 → `ROLLBACK` and `409 CONFLICT` with the next three fre
 
 ---
 
-## 16. Spatial Strategy (replaces PostGIS)
+## 16. Geographic Search Strategy (replaces PostGIS)
 
-### 16.1 Storage and axis order
+### 16.1 Coordinate storage and axis order
 
-- Columns are `POINT SRID 4326 NOT NULL` (or `POLYGON SRID 4326` for service areas) with a `SPATIAL INDEX`.
-- MySQL 8 interprets SRID 4326 in **latitude, longitude** order. All writes go through one helper so application code always passes `(lat, lng)`:
-
-```sql
-ST_SRID(POINT(:lat, :lng), 4326)
-```
-
-- A parallel `lat DECIMAL(9,6)` / `lng DECIMAL(9,6)` pair is stored for **bounding-box prefiltering**, because `ST_Latitude()`/`ST_Longitude()` are not indexable. This is a deliberate, documented denormalisation.
+- Store coordinates as validated `DECIMAL(10,7)` `lat` / `lng` pairs, in latitude/longitude order.
+- Add ordinary B-tree indexes on coordinate pairs for providers, saved places and meeting places. This works on both MySQL and managed MySQL-compatible engines that do not implement spatial types.
+- Store provider polygon service areas as GeoJSON plus a precomputed latitude/longitude bounding box. Validate polygon structure on write.
 
 ### 16.2 Near-me query shape
 
 ```sql
-SELECT p.id,
-       ST_Distance_Sphere(p.home_point, ST_SRID(POINT(:lat, :lng), 4326)) AS distance_m
+SELECT p.id, p.home_lat, p.home_lng, p.service_radius_m
 FROM provider_profiles p
 WHERE p.is_public = 1
   AND p.accepting_bookings = 1
   AND p.home_lat BETWEEN :minLat AND :maxLat
   AND p.home_lng BETWEEN :minLng AND :maxLng
-  AND ST_Distance_Sphere(p.home_point, ST_SRID(POINT(:lat, :lng), 4326))
-      <= LEAST(p.service_radius_m, :maxRadiusM)
   AND EXISTS (
     SELECT 1 FROM service_areas a
     WHERE a.provider_id = p.id
-      AND (a.kind = 'radius'
-           OR ST_Contains(a.boundary, ST_SRID(POINT(:lat, :lng), 4326)))
+      AND :lat BETWEEN a.bbox_min_lat AND a.bbox_max_lat
+      AND :lng BETWEEN a.bbox_min_lng AND a.bbox_max_lng
   )
-ORDER BY distance_m
-LIMIT :pageSize OFFSET :offset;
+LIMIT :candidateLimit;
 ```
 
-The `(home_lat, home_lng)` index is used for the box; `SPATIAL INDEX` is available for polygon containment and for `MBRContains` alternatives. The ranking score (L-1) is computed in the service from `distance_m`, `rating_avg`, `response_score`, `completion_rate` and `availability_today`; the SQL orders by distance and the service re-ranks the page, or the score is expressed in SQL once the weights are tuned.
+The service computes Haversine distance for radius filtering and a point-in-polygon test for GeoJSON areas, then applies the ranking score (L-1) using distance, `rating_avg`, `response_score`, `completion_rate` and `availability_today`. It fetches bounded candidate pages before re-ranking; coordinates and exact distances are not exposed in public projections unless allowed by the privacy rules.
 
 ### 16.3 Acceptance
 
 - Benchmark with 5,000 providers and a 5 km / 10 km / 25 km radius on the pilot dataset; NFR-2 requires p95 < 1 s.
-- Verify `EXPLAIN` shows the bounding-box index or the spatial index, not a full scan.
-- Polygon service areas: `ST_Contains` only after a bounding-box prefilter.
-- Travelling distance/ETA does **not** come from `ST_Distance_Sphere`; it comes from the routing adapter (OSRM/Google) with a haversine fallback and a documented degradation flag.
+- Verify `EXPLAIN` uses the coordinate indexes for the bounding-box prefilter and that candidate counts remain bounded.
+- Polygon service areas are checked in the service only after the bounding-box prefilter.
+- Travelling distance/ETA comes from the routing adapter (OSRM/Google), with a Haversine fallback and a documented degradation flag.
 
 ---
 
@@ -1292,7 +1278,7 @@ The `(home_lat, home_lng)` index is used for the box; `SPATIAL INDEX` is availab
 ### 17.2 Enforcement
 
 1. **Privileges (primary control).** The application database user gets `SELECT, INSERT` on these tables; no `UPDATE`, no `DELETE`. A separate migration/owner user has DDL rights. This is the rule that survives application bugs.
-2. **Triggers (defence in depth).** For each protected table:
+2. **Triggers (MySQL defence in depth).** MySQL installations create BEFORE UPDATE and BEFORE DELETE triggers for each protected table. TiDB does not implement triggers, so the migration skips them there; the runtime grants remain the required enforcement control:
 
 ```sql
 CREATE TRIGGER trg_consent_no_update
@@ -1349,7 +1335,7 @@ Feed/search removal is transactional in the database; cache keys and the search 
 
 ### 18.1 Required indexes beyond PK/FK
 
-Already declared inline. The non-obvious ones are `bookings(scheduling_resource_id, active_hold, blocked_from, blocked_until)`, `jobs(status, run_at, priority)`, `issues(status, priority, due_at)`, `ledger_entries(owner_type, owner_id, created_at)`, `report_summaries` composite PK, and the two spatial indexes.
+Already declared inline. The non-obvious ones are `bookings(scheduling_resource_id, active_hold, blocked_from, blocked_until)`, `jobs(status, run_at, priority)`, `issues(status, priority, due_at)`, `ledger_entries(owner_type, owner_id, created_at)`, `report_summaries` composite PK, and the coordinate/bounding-box indexes.
 
 ---
 
@@ -1404,7 +1390,7 @@ Migrations are versioned, reviewed, and must have working `up` **and** `down`. O
 | 0012 | `append_only_guards` | Triggers for protected tables; the runtime privilege script is applied separately by the database owner |
 | 0013 | `seeds` | Roles, permissions, role-permission matrix (69 rows), 4 root categories + `uncategorized`, default fee rule, settings, EN catalog |
 
-**Gate for Phase 2:** `migrate:up` from empty → `migrate:down` to empty → `migrate:up` again succeeds on MySQL 8; `EXPLAIN` confirms the overlap and spatial indexes; the seed diff matches PDF Table 3.31 exactly.
+**Gate for Phase 2:** `migrate:up` from empty → `migrate:down` to empty → `migrate:up` again succeeds on the target MySQL-compatible engine; `EXPLAIN` confirms the overlap and coordinate indexes; the seed diff matches PDF Table 3.31 exactly.
 
 ---
 
@@ -1498,7 +1484,7 @@ Every FR from 1 to 85 is accounted for. FREQ-22 is the only deferred requirement
 | Money is integer minor units everywhere | ✅ no `DECIMAL`/`DOUBLE` money |
 | MySQL has no exclusion constraint, and overlap is still guaranteed | ✅ §15 mutex + generated `active_hold` + concurrency test matrix |
 | Spatial replacement defined and benchmarkable | ✅ §16 |
-| Append-only tables are protected by grants and triggers | ✅ §17 |
+| Append-only tables are protected by runtime grants; MySQL adds trigger defence in depth | ✅ §17 |
 | Append-only consent supports withdrawal without mutation | ✅ `supersedes_id` |
 | Migration order and rollback path defined | ✅ §20 |
 | No legacy table reused for SBMS concepts | ✅ |

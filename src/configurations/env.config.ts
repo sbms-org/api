@@ -127,6 +127,7 @@ function buildConfig() {
       password: dbPass,
       name: rawDbName,
       ssl: bool('DB_SSL', false),
+      caPath: str('DB_CA_PATH', ''),
       poolSize: num('DB_POOL_SIZE', 10),
       /** synchronize is ALWAYS false — ADR-007. Schema is managed by TypeORM migrations only. */
       synchronize: false as const,
