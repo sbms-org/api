@@ -38,7 +38,7 @@
 
 - A user may hold any combination of roles except that `company_owner` and `company_staff` for the same company are mutually exclusive; an owner is not also staff of their own company.
 - `company_owner` and `company_staff` grants must carry `user_roles.company_id` and a matching active `company_members` row.
-- `support_agent` and `administrator` are never self-registered. The first administrator comes from the seed; every later grant is an audited admin action.
+- `support_agent` and `administrator` are never self-registered. The first administrator is created by the one-time `db:bootstrap-admin` operator command (`MIGRATION-PLAN.md` §6.8), not by a seed row; every later grant is an audited admin action.
 - `provider` requires a `provider_profiles` row; `broker` requires a passed broker verification. The role grant may exist while verification is pending, but provider-comes operations stay blocked until level ≥ 1 (BR-18).
 - Grants may expire (`user_roles.expires_at`). Expired grants are ignored immediately; no job is required for enforcement.
 - Removing the last active `administrator` is rejected with `409 STATE_CONFLICT`. An administrator cannot remove their own last role.
@@ -57,7 +57,8 @@ The current `/api` `users.role` enum is a property-management artifact: `admin`,
 
 Rules:
 
-- The backfill inserts `user_roles` rows only. It never creates `provider_profiles`, `companies` or `broker_links` automatically.
+- The default v1 path creates a fresh SBMS database and performs **no** legacy user backfill (`ADR-006`). This table is the mapping any separately commissioned legacy-identity import must use; it is not an automatic migration.
+- The backfill, if commissioned, inserts `user_roles` rows only. It never creates `provider_profiles`, `companies` or `broker_links` automatically.
 - `users.role` may remain as a deprecated read-only projection during the transition but is never consulted by the SBMS authorization layer (`ADR-003`).
 - Legacy property endpoints stay behind `LEGACY_PM_ENABLED` (`ADR-004`). Their guards may keep using the old column until they are retired; SBMS routers must not.
 - Users who need provider, company, broker or support capabilities are onboarded explicitly and audited.
@@ -237,7 +238,7 @@ The route guard is the first gate; this table is the second, mandatory gate. "Pa
 |---|---|---|---|---|---|
 | Profile and account | `users.id` | — | — | — | Public projection hides phone/email and exact address. |
 | Provider profile, services, areas, hours | `provider_profiles.user_id` | `provider_profiles.company_id` | — | — | Company staff may edit team services; only the owner changes company settings. |
-| Saved places | `saved_places.user_id` | — | — | — | Maximum 20 per user. |
+| Saved places | `saved_places.user_id` | — | — | — | No fixed cap is specified; abuse is handled by rate limits, not an invented limit. |
 | Bookings | `client_id`, `provider_user_id` | `bookings.company_id` | `assigned_staff_id` | `bookings.broker_id` or accepted `broker_requests` | Address hidden until `confirmed`; payment recording excludes brokers. |
 | Offers | Booking party | Booking company | Booking assignee | Booking broker | Broker margin hidden unless the caller is that broker or an administrator. |
 | Work posts | `work_posts.provider_user_id` | `work_posts.company_id` | — | — | Drafts/consent-pending are owner/team only; published posts are public. |
@@ -346,6 +347,8 @@ A broker may also hold `provider` (`OQ-49`). In that case the provider actions a
 | `administrator` | Administrator | 1 |
 
 Stable ids: `UUIDv5(SBMS_ROLE_NAMESPACE, code)` so re-seeding is deterministic and idempotent. The seed uses `INSERT … ON DUPLICATE KEY UPDATE` on `code`.
+
+No user or `user_roles` row is seeded. The first administrator is created by the one-time `db:bootstrap-admin` command (`MIGRATION-PLAN.md` §6.8); every later grant is an audited admin action.
 
 ### 10.2 Permissions
 
@@ -565,10 +568,10 @@ IDs: `AUTHZ-ROUTE-<permission>-<role>`; the 133-case table is generated from §4
 | `SBMS-REQUIREMENTS-EXTRACT.md` | Complete |
 | `CURRENT-STATE.md` | Complete |
 | `GAP-ANALYSIS.md` | Complete |
-| `DECISIONS.md` | Complete |
+| `DECISIONS.md` | Complete: ADR-001…ADR-007 |
 | `SCHEMA.md` | Complete (84 tables after adding `broker_requests`) |
-| `API-CONTRACT.md` | Complete |
+| `API-CONTRACT.md` | Complete (307 operations) |
 | `ROLES-MATRIX.md` | **This document — complete** |
-| `MIGRATION-PLAN.md` | Pending |
+| `MIGRATION-PLAN.md` | Complete (Step 1.7) |
 
-No code, migration, or database change is part of this step. Gate 1 remains open until `MIGRATION-PLAN.md` is accepted.
+No code, migration, or database change is part of this step. Gate 1 design deliverables are complete; Phase 2 starts only after the entry checklist in `MIGRATION-PLAN.md` §14 is satisfied.

@@ -201,7 +201,7 @@ Access token claims:
   - `own` — `client_id`, `user_id`, `author_id`, `reporter_id`, or `provider_profiles.user_id` matches.
   - `team` — the resource's `company_id` is one of the caller's active company memberships.
   - `assigned` — `bookings.assigned_staff_id` or the company job assignment matches.
-  - `for_client` — the broker has an active `broker_links` relationship and acts for the booking client.
+  - `for_client` — the broker holds an accepted `broker_requests` row for the client, or the booking's `broker_id` is the broker. A roster link alone is never sufficient.
   - `any` — administrator/support per the matrix.
   - `limited` — explicit policy allow-list; defaults to no access.
 - To avoid resource enumeration, a caller who is authenticated but not a party to a private resource receives **`404 NOT_FOUND`**, not `403`. `403 FORBIDDEN` is used when the resource type or action itself is outside the role's matrix.
@@ -1842,11 +1842,11 @@ Additional contract-only decisions (no PDF row exists; conservative and reversib
 | ID | Decision |
 |---|---|
 | `CQ-01` | Legacy property-management routes are not part of this contract; when disabled they return `410 LEGACY_ENDPOINT_DISABLED` (ADR-004). |
-| `CQ-02` | `POST /payouts` and `GET /me/earnings` reuse `view_own_reports` (own) because the PDF matrix has no payout permission row. Flagged for `ROLES-MATRIX.md`; do not invent a `finance` role. |
+| `CQ-02` | `POST /payouts` and `GET /me/earnings` reuse `view_own_reports` (own) because the PDF matrix has no payout permission row. Confirmed in `ROLES-MATRIX.md` §12; payout approval uses `configure_platform_fees` (admin). No `finance` role. |
 | `CQ-03` | `POST /job-posts` is open to any authenticated user because FREQ-60 grants gig posting to clients and company providers and the matrix has no gig row. Object policy restricts edit/close to the poster. |
 | `CQ-04` | `POST /bookings/:id/payments` is authorized by `book_service` (client) or `check_in_check_out` (provider/staff) because the matrix has no "record payment" row. The provider cannot record a payment for a booking they are not assigned to. |
 | `CQ-05` | Anonymous callers may read published provider profiles, services, categories, work posts, meeting places, KB articles and public config, matching matrix row 1 ("Yes" for all roles). No anonymous write exists. |
-| `CQ-06` | A user may hold several roles, but each request acts under one active role (`role` claim). Switching role requires `POST /auth/role`; a role the user does not hold returns `403 FORBIDDEN`. |
+| `CQ-06` | A user may hold several roles. `POST /auth/role` switches the active role used for UI and audit; the active role never narrows the account's effective grants. A role the user does not hold returns `403 FORBIDDEN`. |
 | `CQ-07` | `Idempotency-Key` is mandatory on the six writes listed in §6.1; a missing key on those routes returns `400 MALFORMED_REQUEST` with `details.required_header`. |
 | `CQ-08` | The administrator console (users, categories, settings, templates, localization, fee rules, payouts) is authorized by matrix row 18 (`configure_platform_fees`, any) because the PDF has no separate user-management row. Support's limited verification/moderation access remains row 17/11/14. |
 | `CQ-09` | Reviews, surveys, conversations, device registration and company membership acceptance have no explicit matrix row; they require an authenticated party and apply the object policy. They never grant a domain action beyond what the caller's roles already allow. |
@@ -1970,7 +1970,7 @@ All 85 FRs are either mapped below or explicitly deferred. `FREQ-22` is the only
 |---|---|---|
 | Booking overlap depends on the application mutex, not a DB constraint | Double booking under a bug or bypass | Mandatory 10-case concurrency suite (SCHEMA §9); integration test must run parallel transactions against MySQL 8. |
 | 307 operations exceed the original 128-route surface | Implementation and test load | Generate handlers from OpenAPI; enforce the route-inventory test; deliver by domain in Phase 4 waves. |
-| `view_own_reports` reused for payouts and earnings (`CQ-02`) | Authorization may be too broad or too narrow | `ROLES-MATRIX.md` must confirm or add a scoped grant; no new role. |
+| `view_own_reports` reused for payouts and earnings (`CQ-02`) | Authorization may be too broad or too narrow | Confirmed in `ROLES-MATRIX.md` §12: payout request is own-only and approval is administrator-only; no new role. |
 | Job posts open to any authenticated user (`CQ-03`) | Spam/low-quality gigs | Object policy + report/moderation + rate limit. |
 | Payout approval left to administrators (`OQ-23`) | Throughput bottleneck | Admin-only in v1; revisit only with product owner. |
 | Amharic content not supplied (`OQ-33`) | FREQ-84 partially met | Ship mechanism and English seed; flag as external dependency. |
@@ -1980,4 +1980,4 @@ All 85 FRs are either mapped below or explicitly deferred. `FREQ-22` is the only
 
 ### 19.3 Gate 1 status
 
-`API-CONTRACT.md` completes the contract deliverable. Gate 1 still requires `ROLES-MATRIX.md` and `MIGRATION-PLAN.md`. No application code, migration, or database change is part of this step.
+`API-CONTRACT.md` is the contract deliverable. The Phase 1 design set is complete; Phase 2 starts only after the entry checklist in `MIGRATION-PLAN.md` §14 is satisfied. No application code, migration, or database change is part of this step.

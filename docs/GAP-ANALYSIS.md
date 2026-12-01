@@ -1,7 +1,7 @@
 # SBMS Gap Analysis
 
 > **Status:** Phase 1, Step 1.3 deliverable.
-> **Inputs:** [`SBMS-REQUIREMENTS-EXTRACT.md`](./SBMS-REQUIREMENTS-EXTRACT.md) (source of truth for features), [`CURRENT-STATE.md`](./CURRENT-STATE.md) (verified code audit), [`DECISIONS.md`](./DECISIONS.md) (ADR-001…ADR-005).
+> **Inputs:** [`SBMS-REQUIREMENTS-EXTRACT.md`](./SBMS-REQUIREMENTS-EXTRACT.md) (source of truth for features), [`CURRENT-STATE.md`](./CURRENT-STATE.md) (verified code audit), [`DECISIONS.md`](./DECISIONS.md) (ADR-001…ADR-007).
 > **Question answered:** for every functional and non-functional requirement, what exists today, what is missing, and what must be built, adapted, replaced, or deferred?
 > **No code is changed by this step.**
 
@@ -16,6 +16,7 @@
 | Roles | **7 PDF roles, normalized RBAC** (`ADR-003`) | The 4-role property enum is replaced, not extended. |
 | Legacy API | **Frozen behind `LEGACY_PM_ENABLED=false`** (`ADR-004`) | Legacy endpoints are not reused and not deleted in Phase 2. |
 | Money | **Integer minor units (ETB cents)** (`ADR-005`) | Existing `decimal`/`double` money columns are not reused. |
+| Schema | **Fresh `sbms` database; migrations are the only authority** (`ADR-006`, `ADR-007`) | No legacy baseline, no legacy/Supabase data import, no `synchronize`. |
 
 **Consequence:** 74 of 85 FRs have no usable implementation and must be built. The remaining 11 are adaptations, replacements, or a deferral, and even those require substantial work.
 
@@ -398,4 +399,4 @@ NFR load/performance/security/usability evidence, restore drill, coverage report
 
 ---
 
-*Next Phase 1 deliverable: `SCHEMA.md` — the full MySQL schema for every SBMS entity, including keys, constraints, indexes, spatial columns, state enums, append-only rules, and the booking-overlap transaction design.*
+*Phase 1 continues with `SCHEMA.md`, `API-CONTRACT.md`, `ROLES-MATRIX.md`, and `MIGRATION-PLAN.md`; all four are now complete.*

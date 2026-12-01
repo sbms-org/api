@@ -2113,4 +2113,4 @@ This checklist is the Phase 1, Step 1.1 gate.
 
 ---
 
-*End of extraction. Next Phase 1 deliverable: `CURRENT-STATE.md` (read `/api`), then `GAP-ANALYSIS.md`, then `SCHEMA.md`, `API-CONTRACT.md`, `ROLES-MATRIX.md`, `MIGRATION-PLAN.md`.*
+*End of extraction. Phase 1 deliverables `CURRENT-STATE.md`, `GAP-ANALYSIS.md`, `SCHEMA.md`, `API-CONTRACT.md`, `ROLES-MATRIX.md`, and `MIGRATION-PLAN.md` are complete; Phase 2 follows `MIGRATION-PLAN.md` §14.*

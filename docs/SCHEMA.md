@@ -2,7 +2,7 @@
 
 > **Status:** Phase 1, Step 1.4 deliverable.
 > **Engine:** MySQL **8.0.17+** (required for enforced `CHECK`, `SRID`-restricted spatial columns, and `SKIP LOCKED`), InnoDB only.
-> **Decisions applied:** [`DECISIONS.md`](./DECISIONS.md) ADR-001…ADR-005. Features are from [`SBMS-REQUIREMENTS-EXTRACT.md`](./SBMS-REQUIREMENTS-EXTRACT.md); waves are from [`GAP-ANALYSIS.md`](./GAP-ANALYSIS.md).
+> **Decisions applied:** [`DECISIONS.md`](./DECISIONS.md) ADR-001…ADR-007. Features are from [`SBMS-REQUIREMENTS-EXTRACT.md`](./SBMS-REQUIREMENTS-EXTRACT.md); waves are from [`GAP-ANALYSIS.md`](./GAP-ANALYSIS.md); execution is in [`MIGRATION-PLAN.md`](./MIGRATION-PLAN.md).
 > **No code, migration, or database is created by this step.** This is the design of record that Phase 2 migrations must implement.
 
 ---
@@ -929,11 +929,11 @@ Critical types (OTP, SOS, booking safety) bypass quiet hours and fall back acros
 
 **Indexes.** `idx_events_entity (entity_type, entity_id, occurred_at DESC)`, `idx_events_actor (actor_id, occurred_at DESC)`, `idx_events_type (type, occurred_at DESC)`.
 
-**Retention.** If native partitioning is used, the table must be `RANGE (TO_DAYS(occurred_at))` monthly and the primary key becomes `(id, occurred_at)`, because MySQL requires the partition key in every unique key. Dropping an old partition is the only deletion mechanism and requires the database-owner role. The application role has `INSERT` and `SELECT` only. A monthly archive table is an acceptable alternative if composite-key mapping is undesirable.
+**Retention.** The v1 table is non-partitioned so `actor_id` keeps its foreign key. A monthly owner-run job exports rows older than the hot window to encrypted object storage, verifies the count/checksum, and deletes the exported rows; the application role has `INSERT` and `SELECT` only. No in-database archive table is part of the 84-table model. Native monthly `RANGE (TO_DAYS(occurred_at))` partitioning or an archive table is a Phase 4 scale option: because MySQL partitioned tables cannot carry foreign keys, partitioning would drop the `actor_id` FK and rebuild the primary key as `(id, occurred_at)`.
 
 ### 13.2 `report_summaries` — FREQ-75, 79, 80, NFR-6
 
-`day DATE`, `provider_id CHAR(36)` (use the seeded all-zero UUID for platform totals), `category_id CHAR(36)` (seeded `uncategorized` UUID), `area VARCHAR(100) NOT NULL DEFAULT ''`, plus `bookings INT`, `completed INT`, `cancelled INT`, `no_shows INT`, `revenue_minor BIGINT`, `post_views INT`, `post_likes INT`, `post_saves INT`, `enquiries INT`, `post_bookings INT`, `updated_at`. **PK** `(day, provider_id, category_id, area)`.
+`day DATE`, `provider_id CHAR(36)` (use the seeded all-zero UUID for platform totals), `category_id CHAR(36)` (seeded `uncategorized` UUID), `area VARCHAR(100) NOT NULL DEFAULT ''`, plus `bookings INT`, `completed INT`, `cancelled INT`, `no_shows INT`, `revenue_minor BIGINT`, `post_views INT`, `post_likes INT`, `post_saves INT`, `enquiries INT`, `post_bookings INT`, `updated_at`. **PK** `(day, provider_id, category_id, area)`. `provider_id` and `category_id` intentionally carry no foreign key because the platform-total and uncategorized sentinels are not real rows; the aggregation job is responsible for their integrity.
 
 The nightly job recomputes from `bookings`, `payments`, `ledger_entries`, `activity_events` and overwrites the row (`INSERT … ON DUPLICATE KEY UPDATE`). A reconciliation query compares each day's summary with its source rows; a mismatch fails the job and alerts.
 
@@ -1310,7 +1310,7 @@ The same pair is created for the other protected tables.
 
 3. **No `updated_at`** on protected tables, so TypeORM cannot silently issue an update.
 4. **State changes are new rows** where the domain requires history (`consent_records.supersedes_id`, `booking_status_history`). `bookings.status` is mutable because it is the current-state projection; its history lives in the append-only log.
-5. **Retention** on `activity_events` uses partition drop by the owner role, never row deletes by the app.
+5. **Retention** on `activity_events` uses the owner-run monthly export job described in §13.1; the application role never deletes. Native partition drop is a Phase 4 scale option, not the v1 mechanism.
 
 ### 17.3 Consent withdrawal transaction (NFR-11)
 
@@ -1390,8 +1390,8 @@ Migrations are versioned, reviewed, and must have working `up` **and** `down`. O
 
 | # | Migration | Contents |
 |---|---|---|
-| 0001 | `foundation` | `roles`, `permissions`, `role_permissions`, `users`, `user_roles`, `sessions`, `otp_codes`, `user_mfa`, `user_devices` |
-| 0002 | `organizations_catalog` | `companies`, `company_members`, `categories`, `provider_profiles`, `provider_skills`, `service_areas`, `provider_working_hours`, `schedule_exceptions`, `services`, `service_media`, `service_travel_bands`, `service_packages`, `service_addons`, `verifications`, `provider_badges` |
+| 0001 | `foundation` | `roles`, `permissions`, `role_permissions`, `users`, `companies`, `user_roles`, `sessions`, `otp_codes`, `user_mfa`, `user_devices` |
+| 0002 | `organizations_catalog` | `company_members`, `categories`, `provider_profiles`, `provider_skills`, `service_areas`, `provider_working_hours`, `schedule_exceptions`, `services`, `service_media`, `service_travel_bands`, `service_packages`, `service_addons`, `verifications`, `provider_badges` |
 | 0003 | `places_discovery` | `saved_places`, `meeting_places`, `provider_follows` |
 | 0004 | `booking_core` | `scheduling_locks`, `bookings`, `booking_offers`, `booking_status_history`, `third_location_proposals`, `recurring_bookings`, `waiting_list_entries`, `availability_slots`, `check_ins`, `location_shares` |
 | 0005 | `showcase` | `work_posts`, `work_post_media`, `consent_records`, `post_engagements`, `moderation_actions` |
@@ -1401,8 +1401,8 @@ Migrations are versioned, reviewed, and must have working `up` **and** `down`. O
 | 0009 | `money` | `fee_rules`, `payments`, `payment_webhook_events`, `invoices`, `payouts`, `ledger_entries` (after payouts) |
 | 0010 | `communication` | `conversations`, `conversation_participants`, `messages`, `contact_share_consents`, `notification_preferences`, `notifications`, `notification_templates` |
 | 0011 | `platform_ops` | `activity_events`, `report_summaries`, `report_schedules`, `platform_settings`, `feature_flags`, `localization_strings`, `jobs`, `idempotency_keys`, `upload_sessions`, `surveys`, `survey_questions`, `survey_responses`, `survey_answers` |
-| 0012 | `append_only_guards` | Triggers and grants for protected tables |
-| 0013 | `seeds` | Roles, permissions, role-permission matrix, 4 categories, default fee rule, settings, EN catalog |
+| 0012 | `append_only_guards` | Triggers for protected tables; the runtime privilege script is applied separately by the database owner |
+| 0013 | `seeds` | Roles, permissions, role-permission matrix (69 rows), 4 root categories + `uncategorized`, default fee rule, settings, EN catalog |
 
 **Gate for Phase 2:** `migrate:up` from empty → `migrate:down` to empty → `migrate:up` again succeeds on MySQL 8; `EXPLAIN` confirms the overlap and spatial indexes; the seed diff matches PDF Table 3.31 exactly.
 
@@ -1414,7 +1414,7 @@ Migrations are versioned, reviewed, and must have working `up` **and** `down`. O
 |---|---|---|
 | Roles | PDF Table 2.4 | 7 |
 | Permissions | PDF Table 3.31 | 19 |
-| Role × permission × scope | PDF Table 3.31 | one row per Yes/Own/Team/Assigned/For client/Any/Limited cell |
+| Role × permission × scope | PDF Table 3.31 | **69 rows**, one per Yes/Own/Team/Assigned/For client/Any/Limited grant; the complete list is `ROLES-MATRIX.md` §10.3 |
 | Column → role mapping | PDF Table 3.31 | `Client`→`client`; `Provider`→`provider`; `Company staff`→`company_staff`; `Broker`→`broker`; `Support`→`support_agent`; `Admin`→`administrator`; `company_owner` reuses the **Provider** column with `team` scope where the provider has `own` |
 | Categories | PDF §2.2 | 4 roots + `uncategorized` sentinel |
 | Platform settings | PDF defaults | cancellation 24 h, SLA 24 h, cash 12 h, pending consent 14 days, rating window 14 days, max upload 10 items / 3 videos / 60 s |
@@ -1423,6 +1423,8 @@ Migrations are versioned, reviewed, and must have working `up` **and** `down`. O
 | Badges | `OQ-19` | empty catalog until defined |
 
 Seeds are idempotent (`INSERT … ON DUPLICATE KEY UPDATE` on natural keys) so every environment converges.
+
+No user rows are seeded. The first administrator is created by the one-time `db:bootstrap-admin` command using operator-supplied environment values, never by a migration or a committed password (see `MIGRATION-PLAN.md` §6.8).
 
 ---
 
@@ -1505,5 +1507,5 @@ Every FR from 1 to 85 is accounted for. FREQ-22 is the only deferred requirement
 
 ---
 
-*Next Phase 1 deliverables: `API-CONTRACT.md` (delivered in Step 1.5), `ROLES-MATRIX.md`, and `MIGRATION-PLAN.md`.*
+*Phase 1 deliverables complete: `API-CONTRACT.md` (Step 1.5), `ROLES-MATRIX.md` (Step 1.6), and `MIGRATION-PLAN.md` (Step 1.7). Phase 2 starts only after the entry checklist in `MIGRATION-PLAN.md` §14 is satisfied.*
 
