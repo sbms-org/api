@@ -11,6 +11,7 @@
     "forceConsistentCasingInFileNames": true,
     "noImplicitReturns": true,
     "strict": true,
+    "skipLibCheck": true,
     "strictPropertyInitialization": false,
     "noUnusedLocals": true,
     "removeComments": true,
