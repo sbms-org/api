@@ -5,6 +5,7 @@ import { body } from 'express-validator';
 import AuthController from '../controllers/auth.controller';
 import { validate } from '../middlewares/validate.handler';
 import { ApiResponse } from '../utils/ApiResponse';
+import { SbmsAuthRouter } from './sbms/auth.routes';
 
 const router: Router = Router();
 
@@ -58,5 +59,7 @@ router.post(
     }
   }
 );
+
+router.use(SbmsAuthRouter);
 
 export const AuthRouter: Router = router;

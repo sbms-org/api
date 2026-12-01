@@ -13,6 +13,7 @@
     "lint:fix": "eslint ./src/**/*.ts  --fix",
     "prettier": "prettier --write \"**/*.ts\"",
     "test": "jest --detectOpenHandles",
+    "test:auth": "tsx --test tests/sbms-auth.node.ts",
     "test:coverage": "jest --coverage",
     "db:migrate": "tsx --require tsconfig-paths/register ./node_modules/typeorm/cli.js migration:run -d src/configurations/db.config.ts",
     "db:revert": "tsx --require tsconfig-paths/register ./node_modules/typeorm/cli.js migration:revert -d src/configurations/db.config.ts",

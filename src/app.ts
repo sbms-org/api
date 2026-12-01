@@ -7,6 +7,7 @@ import morgan from 'morgan';
 import swaggerUi from 'swagger-ui-express';
 import { swaggerDocument } from './swagger';
 import { dataSource } from './configurations/db.config';
+import { config } from './configurations/env.config';
 import logger from './configurations/logger';
 import { correlationIdHandler } from './middlewares/correlation-id.handler';
 import { devSecretHandler } from './middlewares/dev-secret.handler';
@@ -35,7 +36,7 @@ class App {
     // Security Middlewares
     // this.express.use(helmet());
     this.express.use(cors({
-      origin: ['http://localhost:5173', 'http://localhost:3000'],
+      origin: config.app.corsOrigins,
       credentials: true
     }));
 
@@ -82,20 +83,20 @@ class App {
       });
     });
 
-    this.express.use(`${process.env.API_BASE}/auth`, Routes.AuthRouter);
-    this.express.use(`${process.env.API_BASE}/buildings`, Routes.BuildingRouter);
-    this.express.use(`${process.env.API_BASE}/units`, Routes.UnitRouter);
-    this.express.use(`${process.env.API_BASE}/tenants`, Routes.TenantRouter);
-    this.express.use(`${process.env.API_BASE}/owner`, Routes.OwnerRouter);
-    this.express.use(`${process.env.API_BASE}/owner-payment-methods`, Routes.OwnerPaymentMethodRouter);
-    this.express.use(`${process.env.API_BASE}/tenant`, Routes.TenantAppRouter);
-    this.express.use(`${process.env.API_BASE}/admin`, Routes.AdminRouter);
-    this.express.use(`${process.env.API_BASE}/pm`, Routes.PmRouter);
-    this.express.use(`${process.env.API_BASE}/files`, Routes.FileRouter);
-    this.express.use(`${process.env.API_BASE}/jobs`, Routes.JobsRouter);
-    this.express.use(`${process.env.API_BASE}/notification-preferences`, Routes.NotificationPreferencesRouter);
-    this.express.use(`${process.env.API_BASE}/user`, Routes.UserProfileRouter);
-    this.express.use(`${process.env.API_BASE}/test`, Routes.TestNotificationsRouter);
+    this.express.use(`${config.app.apiBase}/auth`, Routes.AuthRouter);
+    this.express.use(`${config.app.apiBase}/buildings`, Routes.BuildingRouter);
+    this.express.use(`${config.app.apiBase}/units`, Routes.UnitRouter);
+    this.express.use(`${config.app.apiBase}/tenants`, Routes.TenantRouter);
+    this.express.use(`${config.app.apiBase}/owner`, Routes.OwnerRouter);
+    this.express.use(`${config.app.apiBase}/owner-payment-methods`, Routes.OwnerPaymentMethodRouter);
+    this.express.use(`${config.app.apiBase}/tenant`, Routes.TenantAppRouter);
+    this.express.use(`${config.app.apiBase}/admin`, Routes.AdminRouter);
+    this.express.use(`${config.app.apiBase}/pm`, Routes.PmRouter);
+    this.express.use(`${config.app.apiBase}/files`, Routes.FileRouter);
+    this.express.use(`${config.app.apiBase}/jobs`, Routes.JobsRouter);
+    this.express.use(`${config.app.apiBase}/notification-preferences`, Routes.NotificationPreferencesRouter);
+    this.express.use(`${config.app.apiBase}/user`, Routes.UserProfileRouter);
+    this.express.use(`${config.app.apiBase}/test`, Routes.TestNotificationsRouter);
 
     // Handle 404
     this.express.use((req, res) => {
