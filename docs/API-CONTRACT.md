@@ -1,9 +1,9 @@
 # SBMS API Contract (v1)
 
-> **Status:** Phase 1, Step 1.5 deliverable.
+> **Status:** Auth/session API implementation is in progress; web, admin, and mobile migrations are pending.
 > **Base URL:** `/api/v1` (existing `API_BASE`).
 > **Sources:** [`SBMS-REQUIREMENTS-EXTRACT.md`](./SBMS-REQUIREMENTS-EXTRACT.md), [`SCHEMA.md`](./SCHEMA.md), [`DECISIONS.md`](./DECISIONS.md), [`GAP-ANALYSIS.md`](./GAP-ANALYSIS.md).
-> **Nature of this document:** the human-readable contract of record. The machine-readable source of truth is `docs/openapi/openapi.yaml`, which must implement this document exactly. No application code is changed by this step.
+> **Nature of this document:** the human-readable contract of record. OpenAPI generation and route-parity validation remain outstanding.
 
 ---
 
@@ -48,7 +48,7 @@
 | `Idempotency-Key` | Required on specified writes | 8–120 printable characters. Scoped to actor + method + path. |
 | `If-Match` | Conditional writes | ETag/version precondition for mutable aggregates and settings. |
 | `Accept-Language` | Optional | `en` (default) or `am`; unknown values fall back to `en`. |
-| `X-Device-ID` | Login/refresh | Stable per-install identifier; binds refresh tokens to a device. |
+| `X-Device-ID` | Login, OTP verification, MFA challenge, refresh | Stable per-install identifier; binds refresh tokens to a device. |
 | `X-Client-Version` | Optional | App/build version for diagnostics and minimum-version enforcement. |
 | `X-Client-Platform` | Optional | `web`, `android`, `ios`, `admin`. |
 
@@ -145,8 +145,8 @@
 
 | Token | Lifetime | Storage | Notes |
 |---|---|---|---|
-| Access JWT | **15 minutes** | In memory (web) / secure storage (mobile) | Never in localStorage on web. |
-| Refresh token | **30 days**, rotating | `HttpOnly; Secure; SameSite=Strict` cookie on web; OS secure storage on mobile | One active token per session/device; reuse revokes the chain. |
+| Access JWT | **15 minutes** | In memory (web/admin) / secure storage (mobile) | Never in localStorage on browser clients. |
+| Refresh token | **30 days**, rotating | `HttpOnly; Secure; SameSite=Strict` cookie on web/admin; OS secure storage on mobile | One active token per session/device; reuse revokes the chain. |
 
 Access token claims:
 
@@ -185,10 +185,11 @@ Access token claims:
 - Failed attempts are recorded with IP and device, and raise a security activity event.
 - If MFA is enabled, a correct password returns `401 MFA_REQUIRED` with a short-lived `mfa_challenge_id` instead of tokens. `POST /auth/mfa/challenge` exchanges the challenge + TOTP/recovery code for tokens.
 - Providers, brokers, and administrators may enable MFA; the API never forces it in v1, but policy can require it per role later.
+- TOTP secrets are AES-256-GCM encrypted at rest using `MFA_ENCRYPTION_KEY` (64 hexadecimal characters / 32 bytes). Keep this key stable and back it up separately from `JWT_SECRET`; changing it requires re-enrolling MFA.
 
 ### 3.4 Refresh rotation
 
-1. Client calls `POST /auth/refresh` with the refresh token (cookie on web, body on mobile) and `X-Device-ID`.
+1. Client calls `POST /auth/refresh` with the refresh token (cookie on web/admin, body on mobile) and `X-Device-ID`.
 2. Server verifies the hash, device, expiry, and revocation state.
 3. Old session row is revoked; a new refresh token is issued and linked via `rotated_from`.
 4. Reuse of an already-rotated token revokes the entire chain and returns `401 TOKEN_REVOKED`.
@@ -251,6 +252,7 @@ Access token claims:
 | `UNAUTHENTICATED` | 401 | No bearer token. |
 | `TOKEN_EXPIRED` | 401 | Access token expired; refresh and retry. |
 | `TOKEN_REVOKED` | 401 | Refresh chain revoked; log in again. |
+| `TOKEN_ROLE_STALE` | 401 | Session active role changed; refresh the access token. |
 | `INVALID_CREDENTIALS` | 401 | Wrong identifier/password. |
 | `MFA_REQUIRED` | 401 | Password accepted; complete MFA with `mfa_challenge_id`. |
 | `MFA_INVALID` | 401 | Wrong TOTP/recovery code. |
@@ -454,7 +456,7 @@ Password hashes, OTPs, MFA secrets, failed-login counters, and deletion internal
 }
 ```
 
-On web, `refresh_token` is also set as an `HttpOnly` cookie and may be omitted from the body when the cookie is used.
+On browser clients (`web` and `admin`), `refresh_token` is set as an `HttpOnly` cookie and omitted from the body. Mobile receives and stores the refresh token in OS secure storage.
 
 ### 8.3 `ProviderSummary` and `ProviderProfile`
 
@@ -828,22 +830,24 @@ Conventions for the tables:
 
 | Methods and path | Permission (scope) | FRs | Notes |
 |---|---|---|---|
-| `POST /auth/register` | public | 1, 84 | Body includes `account_type`, name, phone/email, password, locale, `terms_accepted`. Sends OTP; returns `otp_challenge_id`. |
-| `POST /auth/otp/send` | public | 2 | `{destination, channel, purpose}`; max 3 per 10 min. |
-| `POST /auth/otp/verify` | public | 1, 2 | `{challenge_id, code}`; activates account and returns tokens. |
-| `POST /auth/login` | public | 3 | `{identifier, password, device_id}`; may return `MFA_REQUIRED`. |
+| `POST /auth/register` | public | 1, 84 | Body includes `account_type`, name, phone/email, password, locale, `terms_accepted`, and `date_of_birth` for provider/broker accounts. Enforces age ≥ 18. Sends OTP; returns `otp_challenge_id`. |
+| `POST /auth/otp/send` | public | 2 | `{destination, channel, purpose: "login"}`; max 3 per destination/channel per 10 min. Registration, password reset and contact-change codes are issued by their respective flows. |
+| `POST /auth/otp/verify` | public | 1, 2 | `{challenge_id, code}` plus `X-Device-ID`; activates account and returns tokens. |
+| `POST /auth/login` | public | 3 | `{identifier, password}` plus `X-Device-ID`; may return `MFA_REQUIRED`. |
 | `POST /auth/refresh` | refresh | 3 | Rotates the refresh token; reuse revokes the chain. |
 | `POST /auth/logout` | auth | 3 | Revokes the current session. |
 | `POST /auth/logout-all` | auth | 3 | Revokes every session. |
 | `POST /auth/password/forgot` | public | 4 | Sends reset OTP; response is intentionally identical for unknown identifiers. |
 | `POST /auth/password/reset` | public | 4 | `{destination, otp_challenge_id, code, new_password}`; revokes all sessions. |
 | `GET /auth/me` | auth | 5 | User, roles, active role, effective permissions, locale, verification summary. |
-| `PATCH /auth/me` | auth | 1, 84 | Name, locale, timezone, email (re-verification), avatar. |
+| `PATCH /auth/me` | auth | 1, 84 | Name, locale, timezone, avatar and profile fields. |
+| `POST /auth/me/email/change` | auth | 1 | Requests a verification code for the new email; the current email is unchanged until verification succeeds. |
+| `POST /auth/me/email/verify` | auth | 1 | Verifies the challenge and atomically changes the caller's email. |
 | `POST /auth/role` | auth | 5 | Switches active role; returns a new access token. Rejects roles the user does not hold. |
 | `GET /auth/sessions` | auth | 3 | Device list with current-session marker. |
 | `DELETE /auth/sessions/:sessionId` | auth | 3 | Revokes one owned session. |
 | `POST /auth/mfa/enrol` | auth | 7 | Returns TOTP secret, `otpauth` URI, and one-time recovery codes. |
-| `POST /auth/mfa/challenge` | public (challenge token) | 7 | Completes login after `MFA_REQUIRED`; exchanges `mfa_challenge_id` + code for tokens. |
+| `POST /auth/mfa/challenge` | public (challenge token) | 7 | Completes login after `MFA_REQUIRED`; exchanges `mfa_challenge_id` + code and `X-Device-ID` for tokens. |
 | `POST /auth/mfa/verify` | auth | 7 | Enables MFA after a valid code. |
 | `POST /auth/mfa/disable` | auth | 7 | Requires password + current TOTP/recovery code. |
 | `GET /companies/:companyId` | `manage_profile_services` (team) | 6 | Company profile and members. |
@@ -1211,9 +1215,9 @@ Content-Type: application/json
   "phone": "+251911234567",
   "email": "selam@example.com",
   "password": "correct horse battery staple",
+  "date_of_birth": "1994-04-12",
   "locale": "am",
-  "terms_accepted": true,
-  "device_id": "android-7f3c2a"
+  "terms_accepted": true
 }
 ```
 
@@ -1234,11 +1238,11 @@ Content-Type: application/json
 ```http
 POST /api/v1/auth/otp/verify
 Content-Type: application/json
+X-Device-ID: android-7f3c2a
 
 {
   "challenge_id": "018f4c2b-...",
-  "code": "482913",
-  "device_id": "android-7f3c2a"
+  "code": "482913"
 }
 ```
 
@@ -1761,8 +1765,8 @@ The contract is designed so each client can be migrated independently, per domai
 
 | Client | Auth | Data | Realtime | Removal gate |
 |---|---|---|---|---|
-| `admin/` | `/auth` login + refresh; admin role required | Generated admin client; no Supabase | Socket.IO `admin:moderation`, `admin:support` | No `@supabase`, `VITE_SUPABASE_*`, `pg`, or Prisma client remains. |
-| `web/` | `/auth` login + refresh; refresh cookie | Generated web client; no Supabase | Socket.IO user/booking/conversation rooms | Same, plus no pharmacy modules without SBMS screens. |
+| `admin/` | `/auth` login + refresh cookie; administrator role required | Generated admin client; no Supabase | Socket.IO `admin:moderation`, `admin:support` | No `@supabase`, `VITE_SUPABASE_*`, `pg`, or Prisma client remains. |
+| `web/` | `/auth` login + refresh cookie | Generated web client; no Supabase | Socket.IO user/booking/conversation rooms | Same, plus no pharmacy modules without SBMS screens. |
 | `mobile/` | `/auth` login + refresh in secure storage | Generated Dart client or a thin typed wrapper | Socket.IO + FCM device registration | No Supabase init, no pharmacy API modules. |
 | `landing/` | None | Public config/categories only | None | No Supabase; SBMS content. |
 
@@ -1774,6 +1778,16 @@ Rules:
 - No client decides authorization; it hides UI it cannot use, but the server is authoritative.
 - Web stores access tokens in memory and the refresh token in an HttpOnly cookie; mobile uses the OS secure store.
 - Offline queue entries carry an `Idempotency-Key` and are replayed in order; conflicts are surfaced, never silently overwritten.
+
+### 15.1 Authentication migration sequence
+
+The current web and admin auth services/slices still use Supabase and browser token storage. Mobile auth is Supabase-backed despite already having a shared `ApiClient`; the public landing site has no authentication flow.
+
+1. **Web and admin:** migrate login, registration/OTP verification, password reset, `/auth/me`, session refresh, logout, and session management to the SBMS routes. Keep access tokens in Redux memory only, send `X-Device-ID` and `X-Client-Platform` (`web` or `admin`), and use credentialed requests so the HttpOnly refresh cookie is sent. Admin must gate on the API's `administrator` role/permissions, not Supabase profile metadata.
+2. **Mobile:** replace the Supabase auth provider with an API-backed Riverpod session; use secure storage for both tokens and a stable device ID; send device/platform headers; map the `{data}` / `{error}` envelopes; and support `204` logout responses. Before using the shared `ApiClient` for credentials or OTPs, redact request/response bodies from its debug logs.
+3. **Federated sign-in:** Google and Apple sign-in currently depend on Supabase, and the SBMS auth contract has no federation endpoints. Keep those buttons/flows until API federation is implemented; do not silently route them through password login or remove them as part of the password-auth migration.
+4. **Landing:** keep unauthenticated and public. Update only public API/content links if the landing site's catalog/config source changes; do not add a session client without a concrete account feature.
+5. **Retirement:** remove Supabase auth initialization and auth-only token persistence per app after the replacement is deployed and the sign-in, registration, recovery, refresh, logout, and role-gating flows are verified. This is separate from removing Supabase-backed product/content services.
 
 ---
 

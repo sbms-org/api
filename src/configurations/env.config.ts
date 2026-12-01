@@ -141,6 +141,10 @@ function buildConfig() {
       audience: str('JWT_AUDIENCE', 'servicebook-clients'),
     },
 
+    mfa: {
+      encryptionKey: str('MFA_ENCRYPTION_KEY', ''),
+    },
+
     app: {
       port: num('PORT', 4242),
       nodeEnv,
