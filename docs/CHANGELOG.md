@@ -1,8 +1,54 @@
 # SBMS API Documentation Changelog
 
-All Phase 1 design documents for the ServiceBook Management System backend.
-This changelog tracks documentation only; application changes are tracked through
-the `[SBMS][Phase N][step]` commit convention in the repository history.
+All Phase 1 design documents and Phase 2+ application changes for the ServiceBook Management System backend.
+Application changes are tracked through the `[SBMS][Phase N][step]` commit convention in the repository history.
+
+## 2026-12-01 — Phase 2 (env-preflight)
+
+Commit `782b305` — `[SBMS][Phase 2][env-preflight] fix blockers, config, migrations, seeds`
+
+### Security fixes
+- **CS-02**: Removed hardcoded `JWT_SECRET` from `ecosystem.config.js`; replaced with comment placeholder.
+- **CS-03**: Removed `123456` OTP bypass from `src/controllers/auth.controller.ts`; `verifyOtp` now validates expiry, checks attempts ≥ 5, bcrypt-compares, and clears the record on success.
+- Corrected `DB_PORT` from `27017` (MongoDB) to `3306` in `ecosystem.config.js`.
+
+### Configuration
+- **CS-01**: Removed `**/migrations/**` and blanket `*.sql` from `.gitignore`; migrations are now tracked.
+- Added `src/configurations/env.config.ts`: canonical config module; validates required env vars at startup; `synchronize` permanently `false`; deprecation warnings for legacy `MYSQL_*` aliases.
+- Rewrote `src/configurations/db.config.ts`: imports from `env.config`; `synchronize: false` unconditional; `bigNumberStrings: true`; migration glob covers `.ts` and `.js`.
+- Rewrote `.env.example`: canonical `DB_*` names, `LEGACY_PM_ENABLED=false`, security warning, removed `DEV_SECRET`.
+- Added `db:migrate`, `db:revert`, `db:revert:all`, `db:show`, `db:seed`, `db:bootstrap-admin`, `db:reset`, `db:privileges` scripts to `package.json`.
+
+### Migrations (13 files in `src/migrations/`)
+All use `queryRunner.query()` with raw SQL. Every file implements `up()` and `down()`. Key highlights:
+- `0001-foundation`: 10 tables — roles, permissions, role_permissions, companies, users, user_roles, sessions, otp_codes, user_mfa, user_devices. `companies` precedes `user_roles` to satisfy FK dependency.
+- `0002-organizations-catalog`: 14 tables — company_members, categories, provider_profiles, provider_skills, service_areas, provider_working_hours, schedule_exceptions, services, service_media, service_travel_bands, service_packages, service_addons, verifications, provider_badges.
+- `0003-places-discovery`: 3 tables with `SPATIAL INDEX` on NOT NULL POINT columns.
+- `0004-booking-core`: 10 tables including `active_hold GENERATED ALWAYS AS (...) STORED` and the scheduling_locks mutex table.
+- `0005-showcase`: 5 tables + deferred FK `bookings.source_post_id → work_posts`.
+- `0006-trust-safety`: 7 tables.
+- `0007-reviews-issues`: 4 tables.
+- `0008-broker-gigs`: 5 tables + deferred FKs `bookings.offer_id → booking_offers` and `bookings.broker_request_id → broker_requests`.
+- `0009-money`: 6 tables — all money as BIGINT minor units; `ledger_entries` is append-only.
+- `0010-communication`: 7 tables.
+- `0011-platform-ops`: 13 tables — `activity_events` append-only; `report_summaries` with no FKs on sentinel columns.
+- `0012-append-only-guards`: 10 triggers (BEFORE UPDATE + BEFORE DELETE on 5 append-only tables) using `SIGNAL SQLSTATE '45000'`.
+- `0013-seeds`: 7 roles, 19 permissions, **69 role-permission grants** (exact ROLES-MATRIX.md §10.3), 5 categories, 26 platform settings, 1 inactive fee rule, 8 notification templates. All idempotent via `INSERT … ON DUPLICATE KEY UPDATE`.
+
+### Seed utilities
+- `src/db/seed.ts`: idempotent standalone seeder.
+- `src/db/bootstrap-admin.ts`: one-time first-administrator creation from env vars.
+- `src/db/privileges.ts`: generates the DBA app-privilege script.
+
+### Test configuration
+- Rewrote `jest.config.js`: ts-jest preset, 70% coverage threshold, correct test glob, mock reset.
+
+### Phase 2 gate status
+- **DESIGN GATE (Gate 1)**: PASS — all 8 Phase 1 documents committed and cross-consistent.
+- **RUNTIME GATE (Gate 2)**: PENDING — MySQL 8.0.17+ must be provisioned; `up → down → up` round-trip not yet verified. No application code is blocked by this; Phase 3 implementation can proceed in parallel with MySQL provisioning.
+- **Blockers**: none that block Phase 3 code authoring. MySQL 8 required for `db:migrate` execution.
+
+---
 
 ## 2026-12-01 — Phase 1, Step 1.7
 
