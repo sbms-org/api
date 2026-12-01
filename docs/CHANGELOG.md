@@ -4,6 +4,19 @@ All Phase 1 design documents for the ServiceBook Management System backend.
 This changelog tracks documentation only; application changes are tracked through
 the `[SBMS][Phase N][step]` commit convention in the repository history.
 
+## 2026-12-01 — Phase 1, Step 1.5
+
+- Added `API-CONTRACT.md`: the `/api/v1` contract of record for all clients.
+  - 19 sections covering transport, auth/session tokens, errors, pagination, idempotency, rate limits, resource projections, uploads, 304 operations across 12 domains, critical flows, Socket.IO events, webhooks, and OpenAPI governance.
+  - Exactly the PDF's seven roles and 19 permission keys; no invented role or permission. Contract-level authorization decisions recorded as `CQ-01`…`CQ-09`.
+  - Error catalogue with stable codes mapped to HTTP statuses, including `SLOT_UNAVAILABLE`, `STATE_CONFLICT`, `IDEMPOTENCY_MISMATCH`, `CONSENT_REQUIRED`, and `LEGACY_ENDPOINT_DISABLED`.
+  - Money as integer minor units, basis-point rates, cursor pagination, optimistic concurrency via `If-Match`/`expected_version`, and mandatory idempotency on six write paths.
+  - Privacy rules: masked phones, address gating until confirmation, coarse map pins, area/grid-level reports, and signed URLs only.
+  - Realtime contract that is never authoritative; REST recovery for every event, transactional outbox before emit, and documented single-instance adapter constraint.
+  - OpenAPI 3.1 pipeline: lint, type generation, docs, per-client generation, runtime validation, and route-inventory drift prevention.
+  - FR appendix maps all 85 FRs; `FREQ-22` remains the only deferred FR.
+  - Reconciliation: fixed the MFA challenge/verify route split, aligned `ACCOUNT_LOCKED` to `403`, removed a duplicate booking-report path, added missing mode-proposal, no-show, and suggested-meeting-place operations.
+
 ## 2026-12-01 — Phase 1, Step 1.4
 
 - Added `SCHEMA.md`: the MySQL 8 schema of record for the SBMS.
