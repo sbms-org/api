@@ -129,11 +129,8 @@ dist
 .yarn/install-state.gz
 .pnp.*
 ANTIGRAVITY-CONTEXT.md
-*.sql
-*.md
 firebase.json
-**/migrations/**
 
-# SBMS documentation is tracked
+# SBMS documentation and migrations are tracked
 !docs/
 !docs/**/*.md
