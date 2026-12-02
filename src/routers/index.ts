@@ -1,6 +1,13 @@
 /* src/routers/index.ts */
 
 export { AuthRouter } from './auth.routes';
+export { SbmsBookingsRouter } from './sbms/bookings.routes';
+export { SbmsCompaniesRouter } from './sbms/companies.routes';
+export { SbmsPaymentsRouter } from './sbms/payments.routes';
+export { SbmsPlacesRouter } from './sbms/places.routes';
+export { SbmsCatalogRouter } from './sbms/catalog.routes';
+export { SbmsProvidersRouter } from './sbms/providers.routes';
+export { SbmsUsersRouter } from './sbms/users.routes';
 export { default as BuildingRouter } from './building.routes';
 export { default as UnitRouter } from './unit.routes';
 export { default as TenantRouter } from './tenant.routes';

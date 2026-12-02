@@ -1389,6 +1389,7 @@ Migrations are versioned, reviewed, and must have working `up` **and** `down`. O
 | 0011 | `platform_ops` | `activity_events`, `report_summaries`, `report_schedules`, `platform_settings`, `feature_flags`, `localization_strings`, `jobs`, `idempotency_keys`, `upload_sessions`, `surveys`, `survey_questions`, `survey_responses`, `survey_answers` |
 | 0012 | `append_only_guards` | Triggers for protected tables; the runtime privilege script is applied separately by the database owner |
 | 0013 | `seeds` | Roles, permissions, role-permission matrix (69 rows), 4 root categories + `uncategorized`, default fee rule, settings, EN catalog |
+| 0014 | `offer_type_client_counter` | Implementation correction: widens `booking_offers.chk_offer_type` to allow the client counter-offer defined by API-CONTRACT §10.4. No new tables. |
 
 **Gate for Phase 2:** `migrate:up` from empty → `migrate:down` to empty → `migrate:up` again succeeds on the target MySQL-compatible engine; `EXPLAIN` confirms the overlap and coordinate indexes; the seed diff matches PDF Table 3.31 exactly.
 

@@ -3,6 +3,20 @@
 All Phase 1 design documents and Phase 2+ application changes for the ServiceBook Management System backend.
 Application changes are tracked through the `[SBMS][Phase N][step]` commit convention in the repository history.
 
+## 2026-12-02 — Phase 3 (booking engine, places, payments)
+
+- Mounted the existing SBMS catalogue, provider and user-administration routers under `/api/v1`; they were previously written but unreachable.
+- Added `saved_places`, `meeting_places` and `provider_follows` endpoints (FR 19, 20, 32).
+- Added company profile, membership and signed invite endpoints (FR 6). Invites are stateless JWTs carrying company, member role, inviter and expiry; accepting one writes `company_members` and the scoped `company_owner`/`company_staff` grant in one transaction.
+- Added the booking engine core (FR 23–31, 37):
+  - `POST /bookings` runs in one transaction, takes a per-resource `scheduling_locks` mutex, checks `blocked_from`/`blocked_until` overlap, honours `Idempotency-Key`, supports broker `for_client` authority only through an accepted `broker_requests` row, and appends status history.
+  - List/get/timeline/available-actions, provider/broker/client offers, offer accept/reject/withdraw, confirm/decline/cancel/reschedule/no-show.
+  - Role-scoped visibility for client, provider, assigned staff, company membership, broker, support and administrator.
+- Added booking payments and refunds (FR 67, 68, 70): cash/mobile-money/bank/card recording against the outstanding balance, idempotent writes, party-scoped reads, support-only refunds with append-only ledger reversal, and `GET /me/ledger`.
+- Added a shared `sbms-errors` / `sbms-error-handler` / `sbms-idempotency` layer and moved the SBMS RBAC guard to the `/api/v1` error envelope.
+- Added migration `0014_offer_type_client_counter` to widen `booking_offers.chk_offer_type` for the client counter-offer required by API-CONTRACT §10.4. This migration is authored but the Phase 2 up/down round trip must be re-run on the target engine before Gate 2 is considered current again.
+- Build and lint pass. Tests remain deferred per the current instruction; no test files were added or changed.
+
 ## 2026-12-01 — Phase 2 gate (TiDB verification)
 
 - Added `DB_CA_PATH` support to the existing `DB_SSL` setting; TLS verifies the server certificate and loads an optional CA bundle.
