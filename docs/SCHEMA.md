@@ -1390,6 +1390,10 @@ Migrations are versioned, reviewed, and must have working `up` **and** `down`. O
 | 0012 | `append_only_guards` | Triggers for protected tables; the runtime privilege script is applied separately by the database owner |
 | 0013 | `seeds` | Roles, permissions, role-permission matrix (69 rows), 4 root categories + `uncategorized`, default fee rule, settings, EN catalog |
 | 0014 | `offer_type_client_counter` | Implementation correction: widens `booking_offers.chk_offer_type` to allow the client counter-offer defined by API-CONTRACT §10.4. No new tables. |
+| 0015 | `survey_ownership` | Adds `surveys.created_by`, `surveys.title`, `surveys.updated_at`; widens `chk_survey_status` to `draft`/`active`/`closed`. `survey_questions`/`survey_answers` keep the 0011 shape. |
+| 0016 | `agreement_signatures` | Adds `agreements.poster_signed_at`, `applicant_signed_at`, `updated_at` so FR 60 can require both parties to sign before activation. |
+| 0017 | `conversation_mute` | Adds `conversation_participants.muted_until` for the per-participant mute in API-CONTRACT §10.9. |
+| 0018 | `payout_statuses` | Widens `payouts.chk_payout_status` to include `cancelled` and `rejected`; `down` maps those rows to `failed` before restoring the narrower check. |
 
 **Gate for Phase 2:** `migrate:up` from empty → `migrate:down` to empty → `migrate:up` again succeeds on the target MySQL-compatible engine; `EXPLAIN` confirms the overlap and coordinate indexes; the seed diff matches PDF Table 3.31 exactly.
 

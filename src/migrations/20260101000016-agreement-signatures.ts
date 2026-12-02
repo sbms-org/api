@@ -1,0 +1,30 @@
+import { MigrationInterface, QueryRunner } from 'typeorm';
+
+/**
+ * Migration 0016 — agreement signatures
+ *
+ * FR 60 requires an agreement to become active when both parties sign, but
+ * 0008 stored only a status. This adds per-party signature timestamps so the
+ * signature state is auditable.
+ *
+ * Depends on: 0008 (agreements)
+ */
+export class AgreementSignatures20260101000016 implements MigrationInterface {
+  public name = 'AgreementSignatures20260101000016';
+
+  public async up(queryRunner: QueryRunner): Promise<void> {
+    await queryRunner.query(`
+      ALTER TABLE \`agreements\`
+        ADD COLUMN \`poster_signed_at\` DATETIME(3) NULL AFTER \`status\`,
+        ADD COLUMN \`applicant_signed_at\` DATETIME(3) NULL AFTER \`poster_signed_at\`,
+        ADD COLUMN \`updated_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
+          ON UPDATE CURRENT_TIMESTAMP(3) AFTER \`created_at\`
+    `);
+  }
+
+  public async down(queryRunner: QueryRunner): Promise<void> {
+    await queryRunner.query(
+      'ALTER TABLE `agreements` DROP COLUMN `updated_at`, DROP COLUMN `applicant_signed_at`, DROP COLUMN `poster_signed_at`',
+    );
+  }
+}

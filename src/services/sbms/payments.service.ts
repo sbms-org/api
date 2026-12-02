@@ -32,7 +32,7 @@ function isParty(row: Record<string, any>, viewerId: string): boolean {
 
 async function loadBooking(manager: QueryManager, bookingId: string): Promise<Record<string, any>> {
   const rows = await manager.query(
-    `SELECT id, client_id, provider_user_id, assigned_staff_id, broker_id, company_id,
+    `SELECT id, client_id, provider_id, provider_user_id, assigned_staff_id, broker_id, company_id,
             status, total_minor, currency
      FROM bookings WHERE id = ? LIMIT 1`,
     [bookingId],
@@ -49,6 +49,48 @@ async function paidMinor(manager: QueryManager, bookingId: string): Promise<numb
     [bookingId],
   );
   return Number(rows[0]?.paid ?? 0);
+}
+
+async function appendLedger(
+  manager: QueryManager,
+  input: {
+    entryKey: string;
+    type: string;
+    referenceId: string;
+    referenceType: string;
+    partyId: string;
+    amountMinor: number;
+    direction: 'credit' | 'debit';
+    currency: string;
+    description?: string;
+  },
+): Promise<void> {
+  const balanceRows = await manager.query(
+    `SELECT COALESCE(SUM(CASE WHEN direction = 'credit' THEN amount_minor ELSE -amount_minor END), 0) AS balance
+     FROM ledger_entries WHERE party_id = ?`,
+    [input.partyId],
+  );
+  const delta = input.direction === 'credit' ? input.amountMinor : -input.amountMinor;
+  const balanceAfter = Number(balanceRows[0]?.balance ?? 0) + delta;
+  await manager.query(
+    `INSERT IGNORE INTO ledger_entries
+       (id, entry_key, type, reference_id, reference_type, party_id,
+        amount_minor, direction, balance_after_minor, currency, description)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      uuidv4(),
+      input.entryKey,
+      input.type,
+      input.referenceId,
+      input.referenceType,
+      input.partyId,
+      input.amountMinor,
+      input.direction,
+      balanceAfter,
+      input.currency,
+      input.description ?? null,
+    ],
+  );
 }
 
 export async function recordPayment(
@@ -117,6 +159,61 @@ export async function recordPayment(
             idempotencyKey ?? `direct:${paymentId}`,
           ],
         );
+
+        // Settlement: platform fee and broker commission come out of the
+        // payment; the remainder is credited to the provider's ledger.
+        const feeRows = await manager.query(
+          `SELECT platform_fee_bps FROM fee_rules
+           WHERE is_active = 1 AND effective_from <= NOW(3)
+             AND (scope_type = 'global' OR (scope_type = 'provider' AND scope_id = ?))
+           ORDER BY (scope_type = 'global') ASC, effective_from DESC LIMIT 1`,
+          [booking.provider_id ?? ''],
+        );
+        const platformFeeBps = Number(feeRows[0]?.platform_fee_bps ?? 0);
+        const platformFeeMinor = Math.floor((input.amountMinor * platformFeeBps) / 10000);
+
+        let brokerCommissionMinor = 0;
+        if (booking.broker_id && booking.provider_id) {
+          const linkRows = await manager.query(
+            `SELECT commission_bps FROM broker_links
+             WHERE broker_id = ? AND provider_id = ? LIMIT 1`,
+            [booking.broker_id, booking.provider_id],
+          );
+          brokerCommissionMinor = Math.floor(
+            (input.amountMinor * Number(linkRows[0]?.commission_bps ?? 0)) / 10000,
+          );
+        }
+
+        const providerEarningMinor = Math.max(
+          0,
+          input.amountMinor - platformFeeMinor - brokerCommissionMinor,
+        );
+        const currency = booking.currency ?? 'ETB';
+
+        await appendLedger(manager, {
+          entryKey: `payment:${paymentId}:provider`,
+          type: 'earning',
+          referenceId: paymentId,
+          referenceType: 'payment',
+          partyId: booking.provider_user_id,
+          amountMinor: providerEarningMinor,
+          direction: 'credit',
+          currency,
+          description: `Earning for booking ${bookingId}`,
+        });
+        if (booking.broker_id && brokerCommissionMinor > 0) {
+          await appendLedger(manager, {
+            entryKey: `payment:${paymentId}:broker`,
+            type: 'commission',
+            referenceId: paymentId,
+            referenceType: 'payment',
+            partyId: booking.broker_id,
+            amountMinor: brokerCommissionMinor,
+            direction: 'credit',
+            currency,
+            description: `Commission for booking ${bookingId}`,
+          });
+        }
 
         const rows = await manager.query('SELECT * FROM payments WHERE id = ? LIMIT 1', [paymentId]);
         return rows[0];
@@ -259,4 +356,284 @@ export async function getLedger(viewer: BookingViewer): Promise<unknown> {
     [viewer.id],
   );
   return { entries: rows, balance_minor: rows.length ? rows[rows.length - 1].balance_after_minor : 0 };
+}
+
+export async function getInvoice(
+  invoiceId: string,
+  viewer: BookingViewer,
+): Promise<unknown> {
+  const rows = await dataSource.query(
+    `SELECT i.*, b.client_id, b.provider_user_id, b.assigned_staff_id, b.broker_id
+     FROM invoices i JOIN bookings b ON b.id = i.booking_id
+     WHERE i.id = ? LIMIT 1`,
+    [invoiceId],
+  );
+  if (!rows.length) throw sbmsError('Invoice not found', 404, 'INVOICE_NOT_FOUND');
+  const invoice = rows[0];
+  if (
+    !isParty(invoice, viewer.id) &&
+    invoice.issued_to !== viewer.id &&
+    !isPlatform(viewer)
+  ) {
+    throw sbmsError('Invoice not found', 404, 'INVOICE_NOT_FOUND');
+  }
+  const copy = { ...invoice };
+  delete copy.client_id;
+  delete copy.provider_user_id;
+  delete copy.assigned_staff_id;
+  delete copy.broker_id;
+  return {
+    ...copy,
+    pdf_url: `/api/v1/invoices/${invoiceId}/pdf`,
+  };
+}
+
+async function ledgerBalance(partyId: string): Promise<number> {
+  const rows = await dataSource.query(
+    `SELECT COALESCE(SUM(CASE WHEN direction = 'credit' THEN amount_minor ELSE -amount_minor END), 0) AS balance
+     FROM ledger_entries WHERE party_id = ?`,
+    [partyId],
+  );
+  return Number(rows[0]?.balance ?? 0);
+}
+
+async function pendingPayouts(partyId: string): Promise<number> {
+  const rows = await dataSource.query(
+    `SELECT COALESCE(SUM(amount_minor), 0) AS pending FROM payouts
+     WHERE provider_user_id = ? AND status IN ('pending','approved','processing')`,
+    [partyId],
+  );
+  return Number(rows[0]?.pending ?? 0);
+}
+
+export async function getEarnings(viewer: BookingViewer): Promise<unknown> {
+  const available = await ledgerBalance(viewer.id);
+  const pending = await pendingPayouts(viewer.id);
+  const paidRows = await dataSource.query(
+    `SELECT COALESCE(SUM(amount_minor), 0) AS paid FROM payouts
+     WHERE provider_user_id = ? AND status = 'completed'`,
+    [viewer.id],
+  );
+  const earnings = await dataSource.query(
+    `SELECT COALESCE(SUM(amount_minor), 0) AS total FROM ledger_entries
+     WHERE party_id = ? AND type = 'earning' AND direction = 'credit'`,
+    [viewer.id],
+  );
+  return {
+    available_minor: available - pending,
+    pending_payout_minor: pending,
+    paid_minor: Number(paidRows[0]?.paid ?? 0),
+    lifetime_earnings_minor: Number(earnings[0]?.total ?? 0),
+    currency: 'ETB',
+  };
+}
+
+export async function createPayout(
+  viewer: BookingViewer,
+  idempotencyKey: string | undefined,
+  input: { amountMinor: number },
+): Promise<{ payout: unknown; replayed: boolean }> {
+  if (!Number.isInteger(input.amountMinor) || input.amountMinor <= 0) {
+    throw sbmsError('amount_minor must be a positive integer', 400, 'VALIDATION_FAILED');
+  }
+  return withIdempotency({
+    key: idempotencyKey,
+    actorId: viewer.id,
+    scope: 'payouts.create',
+    handler: async () =>
+      dataSource.transaction(async (manager) => {
+        const available = await ledgerBalance(viewer.id);
+        const pending = await pendingPayouts(viewer.id);
+        const withdrawable = available - pending;
+        if (input.amountMinor > withdrawable) {
+          throw sbmsError(
+            'amount_minor exceeds the available balance',
+            400,
+            'AMOUNT_EXCEEDS_BALANCE',
+            { available_minor: withdrawable },
+          );
+        }
+        const id = uuidv4();
+        await manager.query(
+          `INSERT INTO payouts (id, provider_user_id, amount_minor, status)
+           VALUES (?, ?, ?, 'pending')`,
+          [id, viewer.id, input.amountMinor],
+        );
+        const rows = await manager.query('SELECT * FROM payouts WHERE id = ?', [id]);
+        return rows[0];
+      }),
+  }).then((result) => ({ payout: result.value, replayed: result.replayed }));
+}
+
+export async function listPayouts(viewer: BookingViewer): Promise<unknown[]> {
+  if (isPlatform(viewer)) {
+    return dataSource.query('SELECT * FROM payouts ORDER BY requested_at DESC LIMIT 200');
+  }
+  return dataSource.query(
+    'SELECT * FROM payouts WHERE provider_user_id = ? ORDER BY requested_at DESC',
+    [viewer.id],
+  );
+}
+
+export async function getPayout(payoutId: string, viewer: BookingViewer): Promise<unknown> {
+  const rows = await dataSource.query('SELECT * FROM payouts WHERE id = ? LIMIT 1', [payoutId]);
+  if (!rows.length) throw sbmsError('Payout not found', 404, 'PAYOUT_NOT_FOUND');
+  if (rows[0].provider_user_id !== viewer.id && !isPlatform(viewer)) {
+    throw sbmsError('Payout not found', 404, 'PAYOUT_NOT_FOUND');
+  }
+  return rows[0];
+}
+
+export async function cancelPayout(
+  payoutId: string,
+  viewer: BookingViewer,
+): Promise<unknown> {
+  const payout = (await getPayout(payoutId, viewer)) as Record<string, any>;
+  if (payout.provider_user_id !== viewer.id) {
+    throw sbmsError('Payout not found', 404, 'PAYOUT_NOT_FOUND');
+  }
+  if (payout.status !== 'pending') {
+    throw sbmsError('Only a pending payout can be cancelled', 409, 'STATE_CONFLICT');
+  }
+  await dataSource.query(
+    `UPDATE payouts SET status = 'cancelled', processed_at = NOW(3) WHERE id = ?`,
+    [payoutId],
+  );
+  return getPayout(payoutId, viewer);
+}
+
+export async function decidePayout(
+  payoutId: string,
+  viewer: BookingViewer,
+  action: 'approve' | 'reject' | 'mark-paid',
+  input: { reference?: string; reason?: string },
+): Promise<unknown> {
+  if (!isPlatform(viewer)) throw sbmsError('Forbidden', 403, 'FORBIDDEN');
+  const rows = await dataSource.query('SELECT * FROM payouts WHERE id = ? LIMIT 1', [payoutId]);
+  if (!rows.length) throw sbmsError('Payout not found', 404, 'PAYOUT_NOT_FOUND');
+  const payout = rows[0];
+
+  if (action === 'approve') {
+    if (payout.status !== 'pending') {
+      throw sbmsError('Only a pending payout can be approved', 409, 'STATE_CONFLICT');
+    }
+    await dataSource.query(
+      `UPDATE payouts SET status = 'approved', processed_by = ?, processed_at = NOW(3) WHERE id = ?`,
+      [viewer.id, payoutId],
+    );
+  } else if (action === 'reject') {
+    if (!['pending', 'approved'].includes(payout.status)) {
+      throw sbmsError('Payout cannot be rejected in its current state', 409, 'STATE_CONFLICT');
+    }
+    if (!input.reason) throw sbmsError('reason is required', 400, 'VALIDATION_FAILED');
+    await dataSource.query(
+      `UPDATE payouts
+       SET status = 'rejected', processed_by = ?, processed_at = NOW(3), reference = ? WHERE id = ?`,
+      [viewer.id, input.reason, payoutId],
+    );
+  } else {
+    if (!['approved', 'processing'].includes(payout.status)) {
+      throw sbmsError('Payout must be approved before it is marked paid', 409, 'STATE_CONFLICT');
+    }
+    await dataSource.transaction(async (manager) => {
+      await manager.query(
+        `UPDATE payouts
+         SET status = 'completed', processed_by = ?, processed_at = NOW(3), reference = ? WHERE id = ?`,
+        [viewer.id, input.reference ?? null, payoutId],
+      );
+      await appendLedger(manager, {
+        entryKey: `payout:${payoutId}:provider`,
+        type: 'payout',
+        referenceId: payoutId,
+        referenceType: 'payout',
+        partyId: payout.provider_user_id,
+        amountMinor: Number(payout.amount_minor),
+        direction: 'debit',
+        currency: payout.currency ?? 'ETB',
+        description: `Payout ${payoutId}`,
+      });
+    });
+  }
+  return getPayout(payoutId, viewer);
+}
+
+export async function listFeeRules(): Promise<unknown[]> {
+  return dataSource.query('SELECT * FROM fee_rules ORDER BY effective_from DESC, created_at DESC');
+}
+
+export async function createFeeRule(
+  input: {
+    name?: string;
+    scopeType?: string;
+    scopeId?: string;
+    platformFeeBps: number;
+    providerRateBps?: number;
+    brokerRateBps?: number;
+    effectiveFrom?: string;
+  },
+): Promise<unknown> {
+  const scopeType = input.scopeType ?? 'global';
+  if (!['global', 'category', 'provider'].includes(scopeType)) {
+    throw sbmsError('Invalid scope type', 400, 'VALIDATION_FAILED');
+  }
+  if (
+    !Number.isInteger(input.platformFeeBps) ||
+    input.platformFeeBps < 0 ||
+    input.platformFeeBps > 10000
+  ) {
+    throw sbmsError('platform_fee_bps must be between 0 and 10000', 400, 'VALIDATION_FAILED');
+  }
+  if (scopeType !== 'global' && !input.scopeId) {
+    throw sbmsError('scope_id is required for a scoped rule', 400, 'VALIDATION_FAILED');
+  }
+  const id = uuidv4();
+  await dataSource.query(
+    `INSERT INTO fee_rules
+       (id, name, scope_type, scope_id, platform_fee_bps, platform_rate_bps,
+        provider_rate_bps, broker_rate_bps, is_active, effective_from)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
+    [
+      id,
+      input.name ?? 'default',
+      scopeType,
+      input.scopeId ?? null,
+      input.platformFeeBps,
+      input.platformFeeBps,
+      input.providerRateBps ?? 10000,
+      input.brokerRateBps ?? 0,
+      input.effectiveFrom ? new Date(input.effectiveFrom) : new Date(),
+    ],
+  );
+  const rows = await dataSource.query('SELECT * FROM fee_rules WHERE id = ?', [id]);
+  return rows[0];
+}
+
+export async function updateFeeRule(
+  ruleId: string,
+  input: { isActive?: boolean; effectiveFrom?: string; platformFeeBps?: number },
+): Promise<unknown> {
+  const fields: string[] = [];
+  const values: unknown[] = [];
+  if (input.isActive !== undefined) { fields.push('is_active = ?'); values.push(input.isActive ? 1 : 0); }
+  if (input.effectiveFrom !== undefined) { fields.push('effective_from = ?'); values.push(new Date(input.effectiveFrom)); }
+  if (input.platformFeeBps !== undefined) {
+    if (
+      !Number.isInteger(input.platformFeeBps) ||
+      input.platformFeeBps < 0 ||
+      input.platformFeeBps > 10000
+    ) {
+      throw sbmsError('platform_fee_bps must be between 0 and 10000', 400, 'VALIDATION_FAILED');
+    }
+    fields.push('platform_fee_bps = ?', 'platform_rate_bps = ?');
+    values.push(input.platformFeeBps, input.platformFeeBps);
+  }
+  if (!fields.length) throw sbmsError('No fields to update', 400, 'NO_FIELDS');
+  values.push(ruleId);
+  const result = await dataSource.query(
+    `UPDATE fee_rules SET ${fields.join(', ')} WHERE id = ?`,
+    values,
+  );
+  if (!result?.affectedRows) throw sbmsError('Fee rule not found', 404, 'RULE_NOT_FOUND');
+  const rows = await dataSource.query('SELECT * FROM fee_rules WHERE id = ?', [ruleId]);
+  return rows[0];
 }

@@ -92,6 +92,13 @@ class App {
     this.express.use(config.app.apiBase, Routes.SbmsCompaniesRouter);
     this.express.use(config.app.apiBase, Routes.SbmsBookingsRouter);
     this.express.use(config.app.apiBase, Routes.SbmsPaymentsRouter);
+    this.express.use(config.app.apiBase, Routes.SbmsShowcaseRouter);
+    this.express.use(config.app.apiBase, Routes.SbmsSupportRouter);
+    this.express.use(config.app.apiBase, Routes.SbmsBrokerRouter);
+    this.express.use(config.app.apiBase, Routes.SbmsCommunicationRouter);
+    this.express.use(config.app.apiBase, Routes.SbmsTrustRouter);
+    this.express.use(config.app.apiBase, Routes.SbmsPlatformRouter);
+    this.express.use(config.app.apiBase, Routes.SbmsUploadsRouter);
     this.express.use(`${config.app.apiBase}/admin/users`, Routes.SbmsUsersRouter);
 
     this.express.use(`${config.app.apiBase}/buildings`, Routes.BuildingRouter);
