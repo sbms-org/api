@@ -3,6 +3,24 @@
 All Phase 1 design documents and Phase 2+ application changes for the ServiceBook Management System backend.
 Application changes are tracked through the `[SBMS][Phase N][step]` commit convention in the repository history.
 
+## 2026-12-02 — Phase 3 (showcase, support, broker, communication, trust, platform, uploads)
+
+- Added the showcase domain (FR 33–36, 38, 41–43): work posts and media, append-only consent requests/decisions/withdrawals via `supersedes_id`, publish/hide, company review, moderation, and performance metrics. Consent rows are never updated or deleted.
+- Added the support domain (FR 44–51, 56–59, 63): issues with messages, resolve/close/reopen, SLA view, knowledge-base articles, review reporting, and surveys with custom question banks.
+- Added the broker and hiring domain (FR 52–55, 60): roster management, client broker requests with suggestions and quotes, commissions, job posts, applications, agreements and two-party signatures.
+- Added the communication domain (FR 64–66, 82): booking/support conversations, paged messages, read state, mute, contact-share consent, notifications, notification preferences, devices and admin notification templates.
+- Added the trust/safety domain (FR 71–74, 78): trusted contacts (max 5), SOS, blocks, reports, risk flags, suspensions and hashed blacklist entries.
+- Added platform operations (FR 11, 16, 32, 75–77, 79–84): insights, report exports and schedules, booking reports, admin dashboard, platform report, verification decisions, category tree moves with cycle detection, meeting-place administration, settings, feature flags, localization strings, activity log and provider badges.
+- Added uploads and file metadata (FR 12, 39, 57, 85): resumable upload sessions, completion, abort, file metadata and signed URLs. Object storage remains a deployment adapter; the API never handles bytes.
+- Extended money (FR 69): invoices, earnings summary, payouts with cancel/approve/reject/mark-paid, fee rules, and settlement ledger entries for provider earnings and broker commissions written when a payment completes.
+- Added migrations:
+  - `0015_survey_ownership` — survey title, creator, timestamps and `draft/active/closed` status.
+  - `0016_agreement_signatures` — per-party signature timestamps so agreements activate only when both sign.
+  - `0017_conversation_mute` — per-participant `muted_until`.
+  - `0018_payout_statuses` — widens `chk_payout_status` for `cancelled`/`rejected`.
+- Build and lint pass (only the two pre-existing legacy warnings). Tests remain deferred per the current instruction; no test files were added or changed.
+- Migrations `0014`–`0018` are authored but the Phase 2 up/down round trip must be re-run on the target engine before Gate 2 is considered current again.
+
 ## 2026-12-02 — Phase 3 (booking engine, places, payments)
 
 - Mounted the existing SBMS catalogue, provider and user-administration routers under `/api/v1`; they were previously written but unreachable.
