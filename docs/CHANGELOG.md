@@ -18,8 +18,10 @@ Application changes are tracked through the `[SBMS][Phase N][step]` commit conve
   - `0016_agreement_signatures` — per-party signature timestamps so agreements activate only when both sign.
   - `0017_conversation_mute` — per-participant `muted_until`.
   - `0018_payout_statuses` — widens `chk_payout_status` for `cancelled`/`rejected`.
+  - `0019_booking_engagement` — `bookings.version`, wider `check_ins.code`, `check_in_codes` and `booking_mode_proposals`.
+- Added booking engagement endpoints (FR 26, 29, 32–37, 56, 61, 71): meeting-mode proposals with two-party acceptance, on-the-way, one-time arrive/finish check-in codes, check-in/out, third-location proposals, coarsened meeting-place suggestions, live location shares, ETA, booking issues that move the booking to `disputed`, booking reviews with a 14-day window, recurring bookings and the waiting list.
 - Build and lint pass (only the two pre-existing legacy warnings). Tests remain deferred per the current instruction; no test files were added or changed.
-- Migrations `0014`–`0018` are authored but the Phase 2 up/down round trip must be re-run on the target engine before Gate 2 is considered current again.
+- Migrations `0014`–`0019` are authored but the Phase 2 up/down round trip must be re-run on the target engine before Gate 2 is considered current again.
 
 ## 2026-12-02 — Phase 3 (booking engine, places, payments)
 
