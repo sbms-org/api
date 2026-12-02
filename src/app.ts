@@ -84,6 +84,16 @@ class App {
     });
 
     this.express.use(`${config.app.apiBase}/auth`, Routes.AuthRouter);
+
+    // SBMS domain routers (ADR-002: /api/v1 is the only client data boundary)
+    this.express.use(config.app.apiBase, Routes.SbmsPlacesRouter);
+    this.express.use(config.app.apiBase, Routes.SbmsCatalogRouter);
+    this.express.use(config.app.apiBase, Routes.SbmsProvidersRouter);
+    this.express.use(config.app.apiBase, Routes.SbmsCompaniesRouter);
+    this.express.use(config.app.apiBase, Routes.SbmsBookingsRouter);
+    this.express.use(config.app.apiBase, Routes.SbmsPaymentsRouter);
+    this.express.use(`${config.app.apiBase}/admin/users`, Routes.SbmsUsersRouter);
+
     this.express.use(`${config.app.apiBase}/buildings`, Routes.BuildingRouter);
     this.express.use(`${config.app.apiBase}/units`, Routes.UnitRouter);
     this.express.use(`${config.app.apiBase}/tenants`, Routes.TenantRouter);

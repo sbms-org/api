@@ -8,7 +8,7 @@
 
 import { Request, Response, NextFunction } from 'express';
 import { dataSource } from '../configurations/db.config';
-import { ApiResponse } from '../utils/ApiResponse';
+import { SbmsApiResponse } from '../utils/SbmsApiResponse';
 
 interface PermCacheEntry {
   permissions: Set<string>;
@@ -44,30 +44,47 @@ export function invalidatePermCache(): void {
   permCache.clear();
 }
 
+async function holdsAnyPermission(
+  roles: string[],
+  permissionCodes: string[],
+): Promise<boolean> {
+  for (const roleCode of roles) {
+    try {
+      const perms = await getRolePermissions(roleCode);
+      if (permissionCodes.some((code) => perms.has(code))) return true;
+    } catch {
+      // If the DB is unavailable, deny.
+    }
+  }
+  return false;
+}
+
 /**
  * requirePermission(permCode)
  * Returns Express middleware that grants access if the authenticated user
  * holds at least one role that has the given permission.
  */
 export function requirePermission(permCode: string) {
+  return requireAnyPermission([permCode]);
+}
+
+/**
+ * requireAnyPermission([permCode, ...])
+ * Grants access when at least one of the supplied permissions is held. Used
+ * where the contract allows different parties to reach the same operation.
+ */
+export function requireAnyPermission(permissionCodes: string[]) {
   return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     const sbmsUser = req.sbmsUser;
     if (!sbmsUser) {
-      ApiResponse.error(res, 'Unauthorized', 401, 'UNAUTHORIZED');
+      SbmsApiResponse.error(req, res, 401, 'UNAUTHORIZED', 'Authentication required');
       return;
     }
 
-    for (const roleCode of sbmsUser.roles) {
-      try {
-        const perms = await getRolePermissions(roleCode);
-        if (perms.has(permCode)) {
-          return next();
-        }
-      } catch {
-        // If DB is down, deny
-      }
+    if (await holdsAnyPermission(sbmsUser.roles, permissionCodes)) {
+      return next();
     }
 
-    ApiResponse.error(res, 'Forbidden', 403, 'FORBIDDEN');
+    SbmsApiResponse.error(req, res, 403, 'FORBIDDEN', 'Permission denied');
   };
 }

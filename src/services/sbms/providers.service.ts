@@ -109,6 +109,15 @@ export async function updateMyProviderProfile(userId: string, data: Partial<{
   return getMyProviderProfile(userId);
 }
 
+export async function listServiceAreas(userId: string): Promise<unknown[]> {
+  const pp = await getMyProviderProfile(userId) as { id: string } | null;
+  if (!pp) throw makeError('Provider profile not found', 404, 'NO_PROVIDER_PROFILE');
+  return dataSource.query(
+    'SELECT * FROM service_areas WHERE provider_id = ? ORDER BY is_default DESC, created_at ASC',
+    [pp.id],
+  );
+}
+
 export async function addServiceArea(userId: string, data: {
   kind: string; centerLat?: number; centerLng?: number; radiusM?: number; radiusKm?: number; isDefault?: boolean;
 }): Promise<unknown> {
@@ -144,6 +153,78 @@ export async function setWorkingHours(userId: string, hours: Array<{
     );
   }
   return dataSource.query('SELECT * FROM provider_working_hours WHERE provider_id = ? AND is_active = 1', [pp.id]);
+}
+
+export async function listWorkingHours(userId: string): Promise<unknown[]> {
+  const pp = await getMyProviderProfile(userId) as { id: string } | null;
+  if (!pp) throw makeError('Provider profile not found', 404, 'NO_PROVIDER_PROFILE');
+  return dataSource.query(
+    `SELECT id, weekday, start_min, end_min, slot_min, is_active
+     FROM provider_working_hours WHERE provider_id = ? AND is_active = 1
+     ORDER BY weekday, start_min`,
+    [pp.id],
+  );
+}
+
+export async function updateServiceArea(userId: string, areaId: string, data: {
+  kind?: string; centerLat?: number; centerLng?: number; radiusM?: number; radiusKm?: number; isDefault?: boolean;
+}): Promise<unknown> {
+  const pp = await getMyProviderProfile(userId) as { id: string } | null;
+  if (!pp) throw makeError('Provider profile not found', 404, 'NO_PROVIDER_PROFILE');
+  const fields: string[] = [];
+  const values: unknown[] = [];
+  if (data.kind !== undefined) { fields.push('kind = ?'); values.push(data.kind); }
+  if (data.centerLat !== undefined) { fields.push('center_lat = ?'); values.push(data.centerLat); }
+  if (data.centerLng !== undefined) { fields.push('center_lng = ?'); values.push(data.centerLng); }
+  if (data.radiusM !== undefined) { fields.push('radius_m = ?'); values.push(data.radiusM); }
+  if (data.radiusKm !== undefined) { fields.push('radius_km = ?'); values.push(data.radiusKm); }
+  if (data.isDefault !== undefined) { fields.push('is_default = ?'); values.push(data.isDefault ? 1 : 0); }
+  if (!fields.length) throw makeError('No fields', 400, 'NO_FIELDS');
+  values.push(areaId, pp.id);
+  await dataSource.query(
+    `UPDATE service_areas SET ${fields.join(', ')} WHERE id = ? AND provider_id = ?`,
+    values,
+  );
+  const rows = await dataSource.query(
+    'SELECT * FROM service_areas WHERE id = ? AND provider_id = ? LIMIT 1',
+    [areaId, pp.id],
+  );
+  if (!rows.length) throw makeError('Service area not found', 404, 'AREA_NOT_FOUND');
+  return rows[0];
+}
+
+export async function submitMyVerification(userId: string, data: {
+  type: string; levelRequested: number; documentUrl?: string;
+}): Promise<unknown> {
+  const id = uuidv4();
+  await dataSource.query(
+    `INSERT INTO verifications (id, user_id, type, level_requested, document_url, status, submitted_at)
+     VALUES (?, ?, ?, ?, ?, 'pending', NOW(3))`,
+    [id, userId, data.type ?? 'identity', data.levelRequested ?? 1, data.documentUrl ?? null],
+  );
+  const rows = await dataSource.query('SELECT * FROM verifications WHERE id = ? LIMIT 1', [id]);
+  return rows[0];
+}
+
+export async function getMyVerifications(userId: string): Promise<unknown[]> {
+  return dataSource.query(
+    `SELECT id, type, level_requested, document_url, status,
+            rejection_reason, submitted_at, reviewed_at
+     FROM verifications WHERE user_id = ? ORDER BY submitted_at DESC`,
+    [userId],
+  );
+}
+
+export async function getMyBadges(userId: string): Promise<unknown[]> {
+  const pp = await getMyProviderProfile(userId) as { id: string } | null;
+  if (!pp) throw makeError('Provider profile not found', 404, 'NO_PROVIDER_PROFILE');
+  return dataSource.query(
+    `SELECT pb.id, pb.badge_type, pb.badge_code, pb.granted_at, pb.expires_at
+     FROM provider_badges pb
+     WHERE pb.provider_id = ? AND (pb.expires_at IS NULL OR pb.expires_at > NOW())
+     ORDER BY pb.granted_at DESC`,
+    [pp.id],
+  );
 }
 
 export async function submitVerification(targetUserId: string, reviewerId: string, data: {

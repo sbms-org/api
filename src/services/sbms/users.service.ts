@@ -107,7 +107,21 @@ export async function updateUser(id: string, updates: { isActive?: boolean; full
 
 export async function suspendUser(id: string): Promise<void> {
   const far = new Date('2099-12-31T23:59:59.000Z');
-  await dataSource.query('UPDATE users SET is_active = 0, locked_until = ? WHERE id = ?', [far, id]);
+  await dataSource.query(
+    `UPDATE users SET is_active = 0, status = 'suspended', locked_until = ? WHERE id = ?`,
+    [far, id],
+  );
+  await dataSource.query(
+    'UPDATE sessions SET is_revoked = 1, revoked_at = NOW(3) WHERE user_id = ? AND is_revoked = 0',
+    [id],
+  );
+}
+
+export async function unsuspendUser(id: string): Promise<void> {
+  await dataSource.query(
+    `UPDATE users SET is_active = 1, status = 'active', locked_until = NULL WHERE id = ?`,
+    [id],
+  );
 }
 
 // -------------------------------------------------------------------------
@@ -164,6 +178,66 @@ export async function revokeRole(userId: string, roleId: string, revokedBy: stri
     'UPDATE user_roles SET is_active = 0 WHERE user_id = ? AND role_id = ?',
     [userId, roleId],
   );
+}
+
+// -------------------------------------------------------------------------
+// replaceRoles — PUT /admin/users/:userId/roles
+// -------------------------------------------------------------------------
+
+export async function replaceRoles(
+  userId: string,
+  roleIds: string[],
+  grantedBy: string,
+): Promise<unknown> {
+  if (!Array.isArray(roleIds) || roleIds.length === 0) {
+    throw makeError('At least one role is required', 400, 'VALIDATION_FAILED');
+  }
+  const uniqueRoleIds = [...new Set(roleIds)];
+  const roles = await dataSource.query(
+    `SELECT id, code FROM roles WHERE id IN (${uniqueRoleIds.map(() => '?').join(',')})`,
+    uniqueRoleIds,
+  );
+  if (roles.length !== uniqueRoleIds.length) {
+    throw makeError('One or more roles were not found', 404, 'ROLE_NOT_FOUND');
+  }
+
+  const current = await dataSource.query(
+    `SELECT r.code FROM user_roles ur JOIN roles r ON r.id = ur.role_id
+     WHERE ur.user_id = ? AND ur.is_active = 1`,
+    [userId],
+  );
+  const losesAdmin =
+    current.some((row: { code: string }) => row.code === 'administrator') &&
+    !roles.some((row: { code: string }) => row.code === 'administrator');
+
+  if (losesAdmin) {
+    const adminCount = await dataSource.query(
+      `SELECT COUNT(DISTINCT ur.user_id) AS count
+       FROM user_roles ur JOIN roles r ON r.id = ur.role_id
+       WHERE r.code = 'administrator' AND ur.is_active = 1`,
+    );
+    if (Number(adminCount[0].count) <= 1) {
+      throw makeError('Cannot remove the last administrator', 409, 'STATE_CONFLICT');
+    }
+  }
+
+  await dataSource.transaction(async (manager) => {
+    await manager.query(
+      'UPDATE user_roles SET is_active = 0 WHERE user_id = ? AND is_active = 1',
+      [userId],
+    );
+    for (const role of roles) {
+      await manager.query(
+        `INSERT INTO user_roles
+           (id, user_id, role_id, company_id, scope_key, granted_by, granted_at, is_active)
+         VALUES (?, ?, ?, NULL, '', ?, NOW(3), 1)
+         ON DUPLICATE KEY UPDATE is_active = 1, granted_by = VALUES(granted_by), granted_at = NOW(3)`,
+        [uuidv4(), userId, role.id, grantedBy],
+      );
+    }
+  });
+
+  return { user_id: userId, roles: roles.map((role: { code: string }) => role.code) };
 }
 
 // -------------------------------------------------------------------------
