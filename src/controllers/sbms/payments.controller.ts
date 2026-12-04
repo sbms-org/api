@@ -108,6 +108,16 @@ const PaymentsController = {
     } catch (error) { return next(error); }
   },
 
+  async getBookingInvoice(req: Request, res: Response, next: NextFunction) {
+    try {
+      return SbmsApiResponse.success(
+        req,
+        res,
+        await PaymentsService.getBookingInvoice(String(req.params.bookingId), viewer(req)),
+      );
+    } catch (error) { return next(error); }
+  },
+
   async earnings(req: Request, res: Response, next: NextFunction) {
     try {
       return SbmsApiResponse.success(

@@ -15,7 +15,7 @@ Application changes are tracked through the `[SBMS][Phase N][step]` commit conve
 - Extended money (FR 69): invoices, earnings summary, payouts with cancel/approve/reject/mark-paid, fee rules, and settlement ledger entries for provider earnings and broker commissions written when a payment completes.
 - Added migrations:
   - `0015_survey_ownership` — survey title, creator, timestamps and `draft/active/closed` status.
-  - `0016_agreement_signatures` — per-party signature timestamps so agreements activate only when both sign.
+  - `0016_agreement_signatures` — per-party signature timestamps and a `pending_signature` status so agreements activate only when both sign.
   - `0017_conversation_mute` — per-participant `muted_until`.
   - `0018_payout_statuses` — widens `chk_payout_status` for `cancelled`/`rejected`.
   - `0019_booking_engagement` — `bookings.version`, wider `check_ins.code`, `check_in_codes` and `booking_mode_proposals`.

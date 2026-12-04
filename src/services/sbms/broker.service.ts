@@ -590,7 +590,7 @@ export async function createAgreement(
   await dataSource.query(
     `INSERT INTO agreements
        (id, job_post_id, application_id, agreed_price_minor, status)
-     VALUES (?, ?, ?, ?, 'active')`,
+     VALUES (?, ?, ?, ?, 'pending_signature')`,
     [id, application.job_post_id, applicationId, input.agreedPriceMinor],
   );
   return getAgreement(id, viewer);
@@ -626,7 +626,7 @@ export async function signAgreement(
   if (!isPoster && !isApplicant) {
     throw sbmsError('Agreement not found', 404, 'AGREEMENT_NOT_FOUND');
   }
-  if (agreement.status !== 'active') {
+  if (!['pending_signature', 'active'].includes(agreement.status)) {
     throw sbmsError('Agreement is not open for signatures', 409, 'STATE_CONFLICT');
   }
 
@@ -648,7 +648,8 @@ export async function signAgreement(
   );
   if (rows[0]?.poster_signed_at && rows[0]?.applicant_signed_at) {
     await dataSource.query(
-      `UPDATE agreements SET started_at = COALESCE(started_at, NOW(3)) WHERE id = ?`,
+      `UPDATE agreements
+       SET status = 'active', started_at = COALESCE(started_at, NOW(3)) WHERE id = ?`,
       [agreementId],
     );
   }

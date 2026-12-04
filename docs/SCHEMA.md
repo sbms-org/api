@@ -1391,7 +1391,7 @@ Migrations are versioned, reviewed, and must have working `up` **and** `down`. O
 | 0013 | `seeds` | Roles, permissions, role-permission matrix (69 rows), 4 root categories + `uncategorized`, default fee rule, settings, EN catalog |
 | 0014 | `offer_type_client_counter` | Implementation correction: widens `booking_offers.chk_offer_type` to allow the client counter-offer defined by API-CONTRACT §10.4. No new tables. |
 | 0015 | `survey_ownership` | Adds `surveys.created_by`, `surveys.title`, `surveys.updated_at`; widens `chk_survey_status` to `draft`/`active`/`closed`. `survey_questions`/`survey_answers` keep the 0011 shape. |
-| 0016 | `agreement_signatures` | Adds `agreements.poster_signed_at`, `applicant_signed_at`, `updated_at` so FR 60 can require both parties to sign before activation. |
+| 0016 | `agreement_signatures` | Adds `agreements.poster_signed_at`, `applicant_signed_at`, `updated_at` and a `pending_signature` status so FR 60 activates an agreement only after both parties sign. |
 | 0017 | `conversation_mute` | Adds `conversation_participants.muted_until` for the per-participant mute in API-CONTRACT §10.9. |
 | 0018 | `payout_statuses` | Widens `payouts.chk_payout_status` to include `cancelled` and `rejected`; `down` maps those rows to `failed` before restoring the narrower check. |
 | 0019 | `booking_engagement` | Adds `bookings.version`; widens `check_ins.code` to 128 characters; adds `check_in_codes` (hashed one-time arrive/finish codes) and `booking_mode_proposals` (two-party meeting-mode change). |
