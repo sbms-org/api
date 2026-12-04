@@ -23,7 +23,6 @@ const CLIENT_ROLE_CODE = 'client';
 const ROLE_IDS: Record<string, string> = {
   client: CLIENT_ROLE_ID,
   provider: '00000001-0000-4000-a000-000000000002',
-  broker: '00000001-0000-4000-a000-000000000005',
 };
 const BCRYPT_ROUNDS = 12;
 
@@ -407,10 +406,10 @@ export async function register(input: RegistrationInput): Promise<{
     throw makeError('Unsupported account type', 400, 'INVALID_ACCOUNT_TYPE');
   }
   if (
-    ['provider', 'broker'].includes(input.accountType) &&
+    input.accountType === 'provider' &&
     (!input.dateOfBirth || !isAtLeastEighteen(input.dateOfBirth))
   ) {
-    throw makeError('Providers and brokers must be at least 18', 400, 'MINIMUM_AGE_REQUIRED');
+    throw makeError('Providers must be at least 18', 400, 'MINIMUM_AGE_REQUIRED');
   }
   if (Buffer.byteLength(input.password, 'utf8') > 72) {
     throw makeError('Password is too long', 400, 'PASSWORD_TOO_LONG');
@@ -883,7 +882,7 @@ export async function enrollMfa(
        AND (ur.expires_at IS NULL OR ur.expires_at > NOW())`,
     [userId],
   );
-  if (!roleRows.some((role) => ['provider', 'broker', 'administrator'].includes(role.code))) {
+  if (!roleRows.some((role) => ['provider', 'administrator'].includes(role.code))) {
     throw makeError('MFA enrollment is not available for this account', 403, 'FORBIDDEN');
   }
 

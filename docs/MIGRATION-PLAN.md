@@ -4,6 +4,8 @@
 > **Sources:** [`SCHEMA.md`](./SCHEMA.md) §20–§21; [`ROLES-MATRIX.md`](./ROLES-MATRIX.md) §10; [`API-CONTRACT.md`](./API-CONTRACT.md); [`GAP-ANALYSIS.md`](./GAP-ANALYSIS.md) §5–§8; [`DECISIONS.md`](./DECISIONS.md) ADR-004, ADR-006, ADR-007; [`CURRENT-STATE.md`](./CURRENT-STATE.md) CS-01…CS-17.
 > **Purpose:** the executable plan for Phase 2: environment preparation, the thirteen versioned migrations, reference-data seeding, rollback proof, legacy cutover, and the Supabase removal boundary.
 > **No code, migration, database, or client is changed by this step.** This document is the authority that Phase 2 implementation follows.
+>
+> **Revision-2 update (2026-12-04):** the revised 88-page Requirement Analysis and Design Report-1.pdf supersedes the 93-page baseline. The active matrix is now **4 roles / 18 permissions / 42 grants** (ADR-008) and payment, broker and company surfaces are out of scope or dormant (ADR-009). Historical figures below (7 roles, 19 permissions, 69 grants, 85 FRs) describe the revision-1 plan; the current seed and deltas are in [`REVISION-2-DELTA.md`](./REVISION-2-DELTA.md) and migration `0020`.
 
 ---
 

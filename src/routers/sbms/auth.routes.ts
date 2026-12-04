@@ -12,7 +12,7 @@ const router: Router = Router();
 router.post(
   '/register',
   sbmsValidate([
-    body('account_type').isIn(['client', 'provider', 'broker']),
+    body('account_type').isIn(['client', 'provider']),
     body('full_name').isString().trim().isLength({ min: 1, max: 255 }),
     body('phone')
       .optional({ checkFalsy: true })
@@ -136,9 +136,6 @@ router.post(
     body('role').isIn([
       'client',
       'provider',
-      'company_owner',
-      'company_staff',
-      'broker',
       'support_agent',
       'administrator',
     ]),

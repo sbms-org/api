@@ -11,6 +11,7 @@ export { SbmsUsersRouter } from './sbms/users.routes';
 export { SbmsShowcaseRouter } from './sbms/showcase.routes';
 export { SbmsSupportRouter } from './sbms/support.routes';
 export { SbmsBrokerRouter } from './sbms/broker.routes';
+export { SbmsHiringRouter } from './sbms/hiring.routes';
 export { SbmsCommunicationRouter } from './sbms/communication.routes';
 export { SbmsTrustRouter } from './sbms/trust.routes';
 export { SbmsPlatformRouter } from './sbms/platform.routes';

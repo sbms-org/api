@@ -16,14 +16,14 @@ router.get('/categories/:id', CatalogController.getCategory);
 router.post(
   '/admin/categories',
   sbmsAuth,
-  requirePermission('configure_platform_fees'),
+  requirePermission('configure_platform'),
   sbmsValidate([body('slug').isString().notEmpty(), body('name_en').isString().notEmpty()]),
   CatalogController.createCategory,
 );
 router.patch(
   '/admin/categories/:id',
   sbmsAuth,
-  requirePermission('configure_platform_fees'),
+  requirePermission('configure_platform'),
   CatalogController.updateCategory,
 );
 

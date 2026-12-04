@@ -64,7 +64,7 @@ router.post(
   PaymentsController.cancelPayout,
 );
 
-const feeAdmin = requirePermission('configure_platform_fees');
+const feeAdmin = requirePermission('configure_platform');
 router.get('/admin/payouts', feeAdmin, PaymentsController.listPayouts);
 router.post('/admin/payouts/:payoutId/approve', feeAdmin, PaymentsController.decidePayout);
 router.post(

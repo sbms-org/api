@@ -18,7 +18,7 @@ router.post(
     body('booking_id').optional().isUUID(),
     body('title').isString().trim().isLength({ min: 1, max: 255 }),
     body('description').isString().trim().notEmpty(),
-    body('priority').optional().isIn(['low', 'medium', 'high', 'critical']),
+    body('priority').optional().isIn(['normal', 'high', 'urgent']),
   ]),
   SupportController.createIssue,
 );
@@ -28,8 +28,8 @@ router.patch(
   '/issues/:issueId',
   ...handler,
   sbmsValidate([
-    body('status').optional().isIn(['open', 'in_progress', 'resolved', 'closed']),
-    body('priority').optional().isIn(['low', 'medium', 'high', 'critical']),
+    body('status').optional().isIn(['new', 'in_review', 'waiting_for_user', 'escalated', 'resolved', 'dismissed', 'closed', 'reopened']),
+    body('priority').optional().isIn(['normal', 'high', 'urgent']),
   ]),
   SupportController.updateIssue,
 );

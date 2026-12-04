@@ -4,6 +4,8 @@
 > **Inputs:** [`SBMS-REQUIREMENTS-EXTRACT.md`](./SBMS-REQUIREMENTS-EXTRACT.md) (source of truth for features), [`CURRENT-STATE.md`](./CURRENT-STATE.md) (verified code audit), [`DECISIONS.md`](./DECISIONS.md) (ADR-001…ADR-007).
 > **Question answered:** for every functional and non-functional requirement, what exists today, what is missing, and what must be built, adapted, replaced, or deferred?
 > **No code is changed by this step.**
+>
+> **Revision-2 update (2026-12-04):** requirements are now taken from the revised 88-page Requirement Analysis and Design Report-1.pdf; see [`SBMS-REQUIREMENTS-EXTRACT.md`](./SBMS-REQUIREMENTS-EXTRACT.md) and [`REVISION-2-DELTA.md`](./REVISION-2-DELTA.md). References below to 7 roles, 19 permissions, 69 grants and 85 FRs are revision-1 history.
 
 ---
 

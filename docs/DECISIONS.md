@@ -159,3 +159,37 @@
 - `DB_SYNCHRONIZE` and any implicit schema creation are removed before the first SBMS migration is merged.
 - `**/migrations/**` must be removed from `.gitignore`; migrations are reviewed like application code.
 - MySQL DDL is not transactional. Migrations must stay small, idempotent where practical, and be rehearsed on a restored backup before production.
+
+---
+
+## ADR-008 — Revision 2 supersedes the seven-role model
+
+**Context.** The revised `ServiceBook Management(SBMS) Requirement Analysis and Design Report-1.pdf` (88 pages) lists four actors in Table 2.4 and an access-control matrix in Table 3.31 with four columns: Client, Provider, Support and Admin. The earlier 93-page document had seven actors including company owner, company staff and broker. The product owner has declared the revised document the source of truth.
+
+**Decision.**
+
+- The canonical RBAC set is exactly `client`, `provider`, `support_agent` and `administrator`.
+- The canonical permission catalog is the 18 rows of Table 3.31.
+- The canonical grant set is the 42 cells of Table 3.31, seeded by migration `0020`.
+- `company_owner`, `company_staff` and `broker` are retired. Their role rows are deleted when unreferenced, or left inert with no grants so existing audit history survives.
+- The broker permission `manage_broker_roster_quotes` is removed; `verify_providers_brokers` becomes `verify_providers`; `configure_platform_fees` becomes `configure_platform`.
+- Company, broker and payment routes remain implemented but are not mounted unless the corresponding `SBMS_*_ENABLED` flag is true.
+- Hiring (job posts, applications, agreements) remains in scope and moves to its own router because it is no longer part of a broker surface.
+
+**Consequences.** The revision-1 matrix and extract are archived as `ROLES-MATRIX-V1.md` and `SBMS-REQUIREMENTS-EXTRACT-V1.md`. Any code, test, seed or client that assumes seven roles or 19 permissions is wrong and must be updated.
+
+---
+
+## ADR-009 — Payment settlement is out of scope in revision 2
+
+**Context.** FREQ-61 and §1.8 of the revised report put in-app payment processing, real-money settlement, invoicing, receipts, platform fees, commissions and payouts out of scope. Cash or an external service settles between client and provider.
+
+**Decision.**
+
+- No payment, invoice, fee-rule, payout or ledger endpoint is part of the active revision-2 contract.
+- `SbmsPaymentsRouter` is mounted only when `SBMS_PAYMENTS_ENABLED=true`.
+- The `payments`, `invoices`, `fee_rules`, `payouts` and `ledger_entries` tables and their services remain in the repository as dormant code for a later release; they are not dropped.
+- An issue outcome of `refund` is recorded as a decision only. The actual refund is external.
+- Reporting must not present platform revenue, commission or payout figures as if they were settled by SBMS.
+
+**Consequences.** Clients must not call payment endpoints in revision 2. The admin console must not expose fee or payout screens as active features. When a later release reintroduces payments, it needs a new ADR, a PDF change and a migration.
