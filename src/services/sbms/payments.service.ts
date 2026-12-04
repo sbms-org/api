@@ -637,3 +637,19 @@ export async function updateFeeRule(
   const rows = await dataSource.query('SELECT * FROM fee_rules WHERE id = ?', [ruleId]);
   return rows[0];
 }
+
+export async function getBookingInvoice(
+  bookingId: string,
+  viewer: BookingViewer,
+): Promise<unknown> {
+  const booking = await loadBooking(dataSource, bookingId);
+  if (!isParty(booking, viewer.id) && !isPlatform(viewer)) {
+    throw sbmsError('Booking not found', 404, 'BOOKING_NOT_FOUND');
+  }
+  const rows = await dataSource.query(
+    `SELECT * FROM invoices WHERE booking_id = ? ORDER BY created_at DESC LIMIT 1`,
+    [bookingId],
+  );
+  if (!rows.length) throw sbmsError('Invoice not found', 404, 'INVOICE_NOT_FOUND');
+  return { ...rows[0], pdf_url: `/api/v1/invoices/${rows[0].id}/pdf` };
+}

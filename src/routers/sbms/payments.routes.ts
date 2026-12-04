@@ -48,6 +48,7 @@ router.get(
 );
 
 router.get('/invoices/:invoiceId', PaymentsController.getInvoice);
+router.get('/bookings/:bookingId/invoice', PaymentsController.getBookingInvoice);
 
 router.post(
   '/payouts',
