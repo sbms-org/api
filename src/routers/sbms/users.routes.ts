@@ -7,7 +7,7 @@ import { sbmsErrorHandler } from '../../middlewares/sbms-error-handler';
 import UsersController from '../../controllers/sbms/users.controller';
 
 const router: Router = Router();
-const admin = [sbmsAuth, requirePermission('configure_platform_fees')];
+const admin = [sbmsAuth, requirePermission('configure_platform')];
 
 router.get('/', ...admin, UsersController.listUsers);
 router.get('/roles', ...admin, UsersController.listRoles);

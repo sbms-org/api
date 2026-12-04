@@ -88,7 +88,6 @@ router.post(
   requireAnyPermission([
     'book_service',
     'confirm_decline_bookings',
-    'manage_broker_roster_quotes',
   ]),
   sbmsValidate([
     body('amount_minor').isInt({ min: 1 }),
@@ -115,7 +114,6 @@ router.delete(
   requireAnyPermission([
     'book_service',
     'confirm_decline_bookings',
-    'manage_broker_roster_quotes',
   ]),
   BookingsController.withdrawOffer,
 );

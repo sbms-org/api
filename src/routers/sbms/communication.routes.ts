@@ -74,7 +74,7 @@ router.post(
 );
 router.delete('/devices/:deviceId', sbmsAuth, CommunicationController.revokeDevice);
 
-const admin = [sbmsAuth, requirePermission('configure_platform_fees')];
+const admin = [sbmsAuth, requirePermission('configure_platform')];
 router.get('/admin/notification-templates', ...admin, CommunicationController.listTemplates);
 router.post(
   '/admin/notification-templates',

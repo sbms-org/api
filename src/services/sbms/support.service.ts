@@ -15,8 +15,8 @@ interface QueryManager {
 }
 
 const PLATFORM_ROLES = new Set(['support_agent', 'administrator']);
-const ISSUE_STATUSES = new Set(['open', 'in_progress', 'resolved', 'closed']);
-const ISSUE_PRIORITIES = new Set(['low', 'medium', 'high', 'critical']);
+const ISSUE_STATUSES = new Set(['new', 'in_review', 'waiting_for_user', 'escalated', 'resolved', 'dismissed', 'closed', 'reopened']);
+const ISSUE_PRIORITIES = new Set(['normal', 'high', 'urgent']);
 
 function isPlatform(viewer: BookingViewer): boolean {
   return viewer.roles.some((role) => PLATFORM_ROLES.has(role));
@@ -97,7 +97,7 @@ export async function createIssue(
   await dataSource.query(
     `INSERT INTO issues
        (id, reporter_id, booking_id, type, title, description, status, priority, due_at)
-     VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, 'new', ?, ?)`,
     [
       id,
       viewer.id,
@@ -105,7 +105,7 @@ export async function createIssue(
       input.type ?? 'general',
       input.title,
       input.description,
-      input.priority ?? 'medium',
+      input.priority ?? 'normal',
       dueAt,
     ],
   );
@@ -318,7 +318,7 @@ export async function reopenIssue(
     throw sbmsError('Only a resolved or closed issue can be reopened', 409, 'STATE_CONFLICT');
   }
   await dataSource.query(
-    `UPDATE issues SET status = 'in_progress', updated_at = NOW(3) WHERE id = ?`,
+    `UPDATE issues SET status = 'reopened', updated_at = NOW(3) WHERE id = ?`,
     [issueId],
   );
   return getIssue(issueId, viewer);

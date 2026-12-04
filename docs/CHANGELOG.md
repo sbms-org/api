@@ -3,6 +3,24 @@
 All Phase 1 design documents and Phase 2+ application changes for the ServiceBook Management System backend.
 Application changes are tracked through the `[SBMS][Phase N][step]` commit convention in the repository history.
 
+## 2026-12-04 — Revision 2 alignment (Requirement Analysis and Design Report-1.pdf)
+
+- Replaced the requirement baseline with the revised 88-page report: 4 actors, 18 permissions, 42 grants, 72 defined FREQ rows, 24 business rules, 21 NFRs and 19 screens. Archived the revision-1 extract and matrix as `*-V1.md`.
+- Added `0020_revision2_rbac_verification`:
+  - adds `verifications.level_granted` and `users.verification_level`;
+  - retires `company_owner`, `company_staff` and `broker` from the active grant set;
+  - removes `manage_broker_roster_quotes`; renames `verify_providers_brokers` → `verify_providers` and `configure_platform_fees` → `configure_platform`;
+  - seeds exactly the 42 grants of Table 3.31, including client check-in and provider consent decisions on own bookings;
+  - renames the four categories to Personal & Beauty, Home & Technical, Professional & Educational, Creative & Custom;
+  - adds the four review dimensions, maps issue/report states and priorities, adds report subject/outcome columns, and records `in_app_payments_enabled=false`.
+- Retired payment, invoice, fee, payout, broker and company surfaces from the default mount. They remain implemented behind `SBMS_PAYMENTS_ENABLED`, `SBMS_BROKER_ENABLED` and `SBMS_COMPANIES_ENABLED` (all default `false`).
+- Split hiring (job posts, applications, agreements) into `SbmsHiringRouter`; hiring remains in scope.
+- Registration now accepts only `client` and `provider`; role switching accepts only the four canonical roles; MFA enrolment is limited to provider and administrator.
+- Added `GET /ready` (database + pending migrations) and `GET /openapi.json` (bootstrap SBMS document, disabled in production).
+- Frozen all legacy property-management routers behind `LEGACY_PM_ENABLED`; they were previously mounted unconditionally.
+- Updated `SCHEMA.md`, `API-CONTRACT.md`, `ROLES-MATRIX.md`, `SBMS-REQUIREMENTS-EXTRACT.md`, `DECISIONS.md` (ADR-008, ADR-009) and added `REVISION-2-DELTA.md`.
+- Build and lint pass (only the two pre-existing legacy warnings). The `0014`–`0020` up/down round trip still requires a MySQL/TiDB instance.
+
 ## 2026-12-02 — Phase 3 (showcase, support, broker, communication, trust, platform, uploads)
 
 - Added the showcase domain (FR 33–36, 38, 41–43): work posts and media, append-only consent requests/decisions/withdrawals via `supersedes_id`, publish/hide, company review, moderation, and performance metrics. Consent rows are never updated or deleted.

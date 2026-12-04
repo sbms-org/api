@@ -1,9 +1,11 @@
 # SBMS API Contract (v1)
 
-> **Status:** Auth/session API implementation is in progress; web, admin, and mobile migrations are pending.
+> **Status:** revision 2 aligned. Auth/session, booking, showcase, support, trust, hiring and platform APIs are implemented; web, admin and mobile migrations are pending.
 > **Base URL:** `/api/v1` (existing `API_BASE`).
-> **Sources:** [`SBMS-REQUIREMENTS-EXTRACT.md`](./SBMS-REQUIREMENTS-EXTRACT.md), [`SCHEMA.md`](./SCHEMA.md), [`DECISIONS.md`](./DECISIONS.md), [`GAP-ANALYSIS.md`](./GAP-ANALYSIS.md).
+> **Sources:** [`SBMS-REQUIREMENTS-EXTRACT.md`](./SBMS-REQUIREMENTS-EXTRACT.md), [`ROLES-MATRIX.md`](./ROLES-MATRIX.md), [`SCHEMA.md`](./SCHEMA.md), [`DECISIONS.md`](./DECISIONS.md), [`REVISION-2-DELTA.md`](./REVISION-2-DELTA.md).
 > **Nature of this document:** the human-readable contract of record. OpenAPI generation and route-parity validation remain outstanding.
+>
+> **Revision 2 scope:** exactly **4 roles** (client, provider, support_agent, administrator) and **18 permissions** with **42 grants**. Payment settlement, invoices, receipts, platform fees, commissions and payouts are **out of scope**; their routes are not mounted unless `SBMS_PAYMENTS_ENABLED=true`. Broker and company surfaces are retired and not mounted unless `SBMS_BROKER_ENABLED=true` / `SBMS_COMPANIES_ENABLED=true`. Hiring remains in scope and is served by the hiring router. Rows below that describe retired surfaces are retained for historical context and marked **[dormant]**. See [`REVISION-2-DELTA.md`](./REVISION-2-DELTA.md).
 
 ---
 
@@ -184,7 +186,7 @@ Access token claims:
 - **Five failed logins** for the same account within 15 minutes → `ACCOUNT_LOCKED` for 15 minutes; the counter resets on success.
 - Failed attempts are recorded with IP and device, and raise a security activity event.
 - If MFA is enabled, a correct password returns `401 MFA_REQUIRED` with a short-lived `mfa_challenge_id` instead of tokens. `POST /auth/mfa/challenge` exchanges the challenge + TOTP/recovery code for tokens.
-- Providers, brokers, and administrators may enable MFA; the API never forces it in v1, but policy can require it per role later.
+- Providers and administrators may enable MFA (revision 2 FREQ-6); the API never forces it in v1, but policy can require it per role later.
 - TOTP secrets are AES-256-GCM encrypted at rest using `MFA_ENCRYPTION_KEY` (64 hexadecimal characters / 32 bytes). Keep this key stable and back it up separately from `JWT_SECRET`; changing it requires re-enrolling MFA.
 
 ### 3.4 Refresh rotation
@@ -196,15 +198,13 @@ Access token claims:
 
 ### 3.5 Authorization rules
 
-- Every protected operation declares exactly one `x-permission` from the 19-row catalog, plus `x-scope` when the matrix row is scoped.
-- `x-scope` documents the **narrowest grant the operation is designed for**; it is not an equality check against the caller's grant. Authorization succeeds when any of the caller's grants for that permission satisfies the object policy, and `any` satisfies every scope. A route used by both a broker (`own`) and an administrator (`any`) therefore works for both.
+- Every protected operation declares exactly one `x-permission` from the 18-row catalog, plus `x-scope` when the matrix row is scoped.
+- `x-scope` documents the **narrowest grant the operation is designed for**; it is not an equality check against the caller's grant. Authorization succeeds when any of the caller's grants for that permission satisfies the object policy, and `any` satisfies every scope.
 - Route permission is necessary but not sufficient. The handler applies the object policy:
   - `own` — `client_id`, `user_id`, `author_id`, `reporter_id`, or `provider_profiles.user_id` matches.
-  - `team` — the resource's `company_id` is one of the caller's active company memberships.
-  - `assigned` — `bookings.assigned_staff_id` or the company job assignment matches.
-  - `for_client` — the broker holds an accepted `broker_requests` row for the client, or the booking's `broker_id` is the broker. A roster link alone is never sufficient.
   - `any` — administrator/support per the matrix.
   - `limited` — explicit policy allow-list; defaults to no access.
+  - `team`, `assigned` and `for_client` remain valid CHECK values for dormant revision-1 data but are **not seeded** in revision 2.
 - To avoid resource enumeration, a caller who is authenticated but not a party to a private resource receives **`404 NOT_FOUND`**, not `403`. `403 FORBIDDEN` is used when the resource type or action itself is outside the role's matrix.
 - A suspended or banned account receives `403 ACCOUNT_SUSPENDED` on every protected operation except logout, appeal/issue creation, and data export.
 
@@ -826,11 +826,35 @@ Conventions for the tables:
 - Every operation has a stable `operationId` (listed in `docs/openapi`); the table omits it for brevity.
 - A `DELETE` is soft delete unless stated otherwise.
 
-### 10.1 Authentication, Account and Companies
+### 10.0 Revision-2 active surface
+
+Only the following groups are mounted by default:
+
+| Group | Router | Status |
+|---|---|---|
+| Auth, account, sessions | `auth.routes.ts` | Active (client/provider registration; 4-role switching) |
+| Provider profile, areas, availability, catalog | `providers.routes.ts`, `catalog.routes.ts` | Active |
+| Discovery, saved places, work feed | `places.routes.ts` | Active |
+| Bookings, offers, meeting, check-in | `bookings.routes.ts` | Active |
+| Work posts, consent, moderation | `showcase.routes.ts` | Active |
+| Issues, support, reviews, surveys | `support.routes.ts` | Active |
+| Hiring | `hiring.routes.ts` | Active |
+| Conversations, notifications | `communication.routes.ts` | Active |
+| Trust and safety | `trust.routes.ts` | Active |
+| Platform/admin/reporting | `platform.routes.ts` | Active |
+| Uploads/files | `uploads.routes.ts` | Active |
+| **Payments, invoices, ledger, payouts** | `payments.routes.ts` | **Dormant** — out of scope; `SBMS_PAYMENTS_ENABLED=false` |
+| **Broker roster/requests/commissions** | `broker.routes.ts` | **Dormant** — actor retired; `SBMS_BROKER_ENABLED=false` |
+| **Companies/team** | `companies.routes.ts` | **Dormant** — actor retired; `SBMS_COMPANIES_ENABLED=false` |
+| Legacy property management | legacy routers | **Frozen** — `LEGACY_PM_ENABLED=false` |
+
+Rows in §10.1, §10.7 and §10.8 that describe companies, broker or payment operations are retained for historical context and are marked **[dormant]**. They are not part of the revision-2 contract and must not be implemented by clients.
+
+### 10.1 Authentication, Account and Companies **[companies dormant]**
 
 | Methods and path | Permission (scope) | FRs | Notes |
 |---|---|---|---|
-| `POST /auth/register` | public | 1, 84 | Body includes `account_type`, name, phone/email, password, locale, `terms_accepted`, and `date_of_birth` for provider/broker accounts. Enforces age ≥ 18. Sends OTP; returns `otp_challenge_id`. |
+| `POST /auth/register` | public | 1, 74 | Body includes `account_type` (`client` or `provider` only), name, phone/email, password, locale, `terms_accepted`, and `date_of_birth` for provider accounts. Enforces age ≥ 18. Sends OTP; returns `otp_challenge_id`. |
 | `POST /auth/otp/send` | public | 2 | `{destination, channel, purpose: "login"}`; max 3 per destination/channel per 10 min. Registration, password reset and contact-change codes are issued by their respective flows. |
 | `POST /auth/otp/verify` | public | 1, 2 | `{challenge_id, code}` plus `X-Device-ID`; activates account and returns tokens. |
 | `POST /auth/login` | public | 3 | `{identifier, password}` plus `X-Device-ID`; may return `MFA_REQUIRED`. |
@@ -884,7 +908,7 @@ Conventions for the tables:
 | `GET /me/availability` | `manage_profile_services` (own) | 10 | Generated open slots + blocks for a date range. |
 | `POST /me/availability/blocks` | `manage_profile_services` (own) | 10 | Manual block; fails if an active booking overlaps. |
 | `DELETE /me/availability/blocks/:blockId` | `manage_profile_services` (own) | 10 | Removes a manual block. |
-| `GET /me/ready-to-post` | `create_work_posts` (own/team) | 38 | Completed bookings within 30 days not yet posted. |
+| `GET /me/ready-to-post` | `create_work_posts` (own) | 38 | Completed bookings within 30 days not yet posted. |
 | `GET /services` | `search_providers_browse_feed` (any) | 13, 17 | Filter by provider/category/price/mode. |
 | `POST /services` | `manage_profile_services` (own) | 13, 14 | Creates service; validates category/modes/pricing. |
 | `GET /services/:serviceId` | public | 13 | Public projection. |
@@ -930,41 +954,41 @@ Conventions for the tables:
 
 | Methods and path | Permission (scope) | FRs | Notes |
 |---|---|---|---|
-| `POST /bookings` | `book_service` (own/team/for_client) | 23, 25, 26, 27, 53 | Requires `Idempotency-Key`. Creates `requested`; holds the slot under the resource mutex. A broker passes `broker_request_id` and acts for the client. |
-| `GET /bookings` | auth | 23, 28 | Role-scoped: client sees own, provider sees own/assigned, company staff sees team, broker sees brokered, support/admin sees permitted scope. |
-| `GET /bookings/:bookingId` | auth | 23, 28, 31 | Party/assigned/broker/support projection; hides exact address until confirmed. |
+| `POST /bookings` | `book_service` (own) | 21, 23, 25 | Requires `Idempotency-Key`. Creates `requested`; holds the slot under the resource mutex. |
+| `GET /bookings` | auth | 21, 29 | Role-scoped: client sees own, provider sees own, support/admin see the permitted scope. |
+| `GET /bookings/:bookingId` | auth | 21, 29 | Party/support projection; hides exact address until confirmed. |
 | `GET /bookings/:bookingId/timeline` | auth | 31 | Ordered append-only status history, party-only. |
 | `GET /bookings/:bookingId/available-actions` | auth | 28 | Computed actions for the caller and current state; never authoritative. |
-| `POST /bookings/:bookingId/offers` | `book_service` (own) or `confirm_decline_bookings` (own/team/assigned) or `manage_broker_roster_quotes` (for_client) | 24, 54 | Provider quote, broker quote, or client counter-offer. Multiple pending offers allowed. |
+| `POST /bookings/:bookingId/offers` | `book_service` (own) or `confirm_decline_bookings` (own) | 24, 54 | Provider quote, broker quote, or client counter-offer. Multiple pending offers allowed. |
 | `GET /bookings/:bookingId/offers` | auth | 24 | Party view; broker margin filtered. |
 | `POST /bookings/:bookingId/offers/:offerId/accept` | `book_service` (own) | 24 | Accept one, reject others, move booking to `confirmed` in one transaction. |
 | `POST /bookings/:bookingId/offers/:offerId/reject` | `book_service` (own) | 24 | Client rejection; provider can withdraw via `DELETE`. |
-| `DELETE /bookings/:bookingId/offers/:offerId` | `book_service` (own) / `confirm_decline_bookings` (own/team/assigned) / `manage_broker_roster_quotes` (for_client) | 24 | Withdraw a pending offer. |
-| `POST /bookings/:bookingId/confirm` | `confirm_decline_bookings` (own/team/assigned) | 30 | Provider/staff confirmation; locks the slot. |
-| `POST /bookings/:bookingId/decline` | `confirm_decline_bookings` (own/team/assigned) | 30 | Releases the slot; optional reason. |
-| `POST /bookings/:bookingId/no-show` | `confirm_decline_bookings` (own/team/assigned) | 37 | Records `no_show` after the grace window; releases the slot; raises a risk signal. Late arrival itself is detected by a job, not this endpoint. |
-| `POST /bookings/:bookingId/reschedule` | `book_service` (own/for_client) / `confirm_decline_bookings` (own/team/assigned) | 28 | Both-party rule; re-runs overlap check with buffers; may return `SLOT_UNAVAILABLE`. |
-| `POST /bookings/:bookingId/cancel` | `book_service` (own/for_client) / `confirm_decline_bookings` (own/team/assigned) | 28 | Applies cancellation window/fee snapshot; releases slot. |
-| `POST /bookings/:bookingId/mode-proposals` | `book_service` (own/for_client) / `confirm_decline_bookings` (own/team/assigned) | 26 | Proposes a different meeting mode; requires a reason and, for `provider_comes`, a location. |
-| `POST /bookings/:bookingId/mode-proposals/:proposalId/accept` | `book_service` (own/for_client) / `confirm_decline_bookings` (own/team/assigned) | 26 | Counterparty accepts; the mode changes only when both accept; travel fee is recomputed and the slot re-validated. |
-| `POST /bookings/:bookingId/mode-proposals/:proposalId/reject` | `book_service` (own/for_client) / `confirm_decline_bookings` (own/team/assigned) | 26 | Rejects; the current mode stands. |
-| `POST /bookings/:bookingId/on-the-way` | `check_in_check_out` (own/team/assigned) | 35 | Starts live location; computes ETA; notifies client. |
-| `POST /bookings/:bookingId/check-in-codes` | `check_in_check_out` (own/team/assigned) | 36 | `{type:"arrive"}` or `{type:"finish"}`; returns plaintext code/QR **once**. Rotates any existing unused code. |
-| `POST /bookings/:bookingId/check-ins` | `check_in_check_out` (own/team/assigned) | 36 | `{type, code}`; verifies hash/expiry/one-time use; advances state; 3 failures alert support. |
-| `POST /bookings/:bookingId/third-location-proposals` | `book_service` (own/for_client) / `confirm_decline_bookings` (own/team/assigned) | 33 | Propose a meeting place/point; both parties must accept. |
+| `DELETE /bookings/:bookingId/offers/:offerId` | `book_service` (own) / `confirm_decline_bookings` (own) | 24 | Withdraw a pending offer. |
+| `POST /bookings/:bookingId/confirm` | `confirm_decline_bookings` (own) | 30 | Provider/staff confirmation; locks the slot. |
+| `POST /bookings/:bookingId/decline` | `confirm_decline_bookings` (own) | 30 | Releases the slot; optional reason. |
+| `POST /bookings/:bookingId/no-show` | `confirm_decline_bookings` (own) | 37 | Records `no_show` after the grace window; releases the slot; raises a risk signal. Late arrival itself is detected by a job, not this endpoint. |
+| `POST /bookings/:bookingId/reschedule` | `book_service` (own) / `confirm_decline_bookings` (own) | 28 | Both-party rule; re-runs overlap check with buffers; may return `SLOT_UNAVAILABLE`. |
+| `POST /bookings/:bookingId/cancel` | `book_service` (own) / `confirm_decline_bookings` (own) | 28 | Applies cancellation window/fee snapshot; releases slot. |
+| `POST /bookings/:bookingId/mode-proposals` | `book_service` (own) / `confirm_decline_bookings` (own) | 26 | Proposes a different meeting mode; requires a reason and, for `provider_comes`, a location. |
+| `POST /bookings/:bookingId/mode-proposals/:proposalId/accept` | `book_service` (own) / `confirm_decline_bookings` (own) | 26 | Counterparty accepts; the mode changes only when both accept; travel fee is recomputed and the slot re-validated. |
+| `POST /bookings/:bookingId/mode-proposals/:proposalId/reject` | `book_service` (own) / `confirm_decline_bookings` (own) | 26 | Rejects; the current mode stands. |
+| `POST /bookings/:bookingId/on-the-way` | `check_in_check_out` (own) | 35 | Starts live location; computes ETA; notifies client. |
+| `POST /bookings/:bookingId/check-in-codes` | `check_in_check_out` (own) | 36 | `{type:"arrive"}` or `{type:"finish"}`; returns plaintext code/QR **once**. Rotates any existing unused code. |
+| `POST /bookings/:bookingId/check-ins` | `check_in_check_out` (own) | 36 | `{type, code}`; verifies hash/expiry/one-time use; advances state; 3 failures alert support. |
+| `POST /bookings/:bookingId/third-location-proposals` | `book_service` (own) / `confirm_decline_bookings` (own) | 33 | Propose a meeting place/point; both parties must accept. |
 | `GET /bookings/:bookingId/third-location-proposals` | auth | 33 | Proposal history and current accepted place. |
 | `GET /bookings/:bookingId/suggested-meeting-places` | auth | 32 | Server-computed midpoint (coarsened) plus ranked verified public places within the configured radius; never exposes either party's exact point. |
-| `POST /bookings/:bookingId/third-location-proposals/:proposalId/accept` | `book_service` (own/for_client) / `confirm_decline_bookings` (own/team/assigned) | 33 | Accepts a proposal; locks only when both accept. |
-| `POST /bookings/:bookingId/third-location-proposals/:proposalId/reject` | `book_service` (own/for_client) / `confirm_decline_bookings` (own/team/assigned) | 33 | Rejection; another round may follow. |
-| `POST /bookings/:bookingId/location-shares` | `check_in_check_out` (own/team/assigned) | 35, 71 | Starts a trip share; one active share per user per booking. |
-| `PATCH /bookings/:bookingId/location-shares/:shareId` | `check_in_check_out` (own/team/assigned) | 35 | `{lat,lng,accuracy_m}`; rate-limited; stops at check-in. |
-| `DELETE /bookings/:bookingId/location-shares/:shareId` | `check_in_check_out` (own/team/assigned) | 35, 71 | Stops sharing and clears the last point. |
+| `POST /bookings/:bookingId/third-location-proposals/:proposalId/accept` | `book_service` (own) / `confirm_decline_bookings` (own) | 33 | Accepts a proposal; locks only when both accept. |
+| `POST /bookings/:bookingId/third-location-proposals/:proposalId/reject` | `book_service` (own) / `confirm_decline_bookings` (own) | 33 | Rejection; another round may follow. |
+| `POST /bookings/:bookingId/location-shares` | `check_in_check_out` (own) | 35, 71 | Starts a trip share; one active share per user per booking. |
+| `PATCH /bookings/:bookingId/location-shares/:shareId` | `check_in_check_out` (own) | 35 | `{lat,lng,accuracy_m}`; rate-limited; stops at check-in. |
+| `DELETE /bookings/:bookingId/location-shares/:shareId` | `check_in_check_out` (own) | 35, 71 | Stops sharing and clears the last point. |
 | `GET /bookings/:bookingId/location` | auth | 35 | Latest point only while a share is active; never history. |
 | `GET /bookings/:bookingId/eta` | auth | 34 | Routing adapter result; `{eta_min, distance_m, source, stale}`. |
 | `POST /bookings/:bookingId/issues` | `create_issues_reports` (own) | 56, 57, 70 | Creates an issue and moves the booking to `disputed` atomically. |
 | `GET /bookings/:bookingId/reviews` | auth | 61 | Reviews for this booking. |
 | `POST /bookings/:bookingId/reviews` | auth | 61 | Completed/settled only; one per party; 14-day window; 1–5 scores. |
-| `POST /bookings/:bookingId/payments` | `book_service` (own) or `check_in_check_out` (own/team/assigned) | 67, 68 | Cash/mobile-money/deposit record; `kind: deposit \| balance \| full`, `amount_minor` must not exceed the outstanding balance; requires `Idempotency-Key`; 12 h cash rule. |
+| `POST /bookings/:bookingId/payments` | `book_service` (own) or `check_in_check_out` (own) | 67, 68 | Cash/mobile-money/deposit record; `kind: deposit \| balance \| full`, `amount_minor` must not exceed the outstanding balance; requires `Idempotency-Key`; 12 h cash rule. |
 | `GET /bookings/:bookingId/payments` | auth | 67, 68 | Party view; provider sees split, client sees total. |
 | `GET /bookings/:bookingId/invoice` | auth | 68 | Latest invoice; signed PDF URL. |
 | `GET /recurring-bookings` | `book_service` (own) | 29 | Client's recurrence rules. |
@@ -979,23 +1003,23 @@ Conventions for the tables:
 
 | Methods and path | Permission (scope) | FRs | Notes |
 |---|---|---|---|
-| `POST /work-posts` | `create_work_posts` (own/team) | 38, 40, 49 | Draft or sample; `booking_id` required for verified jobs. |
-| `GET /me/work-posts` | `create_work_posts` (own/team) | 38, 48 | Drafts, consent pending, published, flagged, hidden. |
-| `PATCH /work-posts/:postId` | `create_work_posts` (own/team) | 40, 48 | Caption/tags/area/price/cover; media changes bump `media_version` and reset consent. |
-| `DELETE /work-posts/:postId` | `create_work_posts` (own/team) | 48 | Soft remove; keeps consent history. |
-| `POST /work-posts/:postId/media` | `create_work_posts` (own/team) | 39 | Attach completed uploads; validates 1–10 items, ≤3 videos, ≤60 s. |
-| `DELETE /work-posts/:postId/media/:mediaId` | `create_work_posts` (own/team) | 39, 44 | Removes media, bumps version, resets consent. |
-| `POST /work-posts/:postId/request-consent` | `request_consent` (own/team) | 41, 44 | Freezes media version; creates pending consent; notifies client. |
-| `POST /work-posts/:postId/publish` | `create_work_posts` (own/team) | 46, 49 | Sample posts only; verified jobs go through consent + checks. |
-| `POST /work-posts/:postId/hide` | `create_work_posts` (own/team) | 48 | Reversible; removes from feeds/search. |
-| `POST /work-posts/:postId/unhide` | `create_work_posts` (own/team) | 48 | Re-index only if consent is still valid. |
-| `PATCH /work-posts/:postId/comments/:commentId` | `hide_comments` (own/team/any) | 48 | `{status:"hidden"}`; author of the comment can delete own. |
-| `GET /work-posts/:postId/performance` | `view_own_reports` (own/team) | 79 | Per-post views/likes/saves/comments/shares/enquiries/bookings. |
+| `POST /work-posts` | `create_work_posts` (own) | 38, 40, 49 | Draft or sample; `booking_id` required for verified jobs. |
+| `GET /me/work-posts` | `create_work_posts` (own) | 38, 48 | Drafts, consent pending, published, flagged, hidden. |
+| `PATCH /work-posts/:postId` | `create_work_posts` (own) | 40, 48 | Caption/tags/area/price/cover; media changes bump `media_version` and reset consent. |
+| `DELETE /work-posts/:postId` | `create_work_posts` (own) | 48 | Soft remove; keeps consent history. |
+| `POST /work-posts/:postId/media` | `create_work_posts` (own) | 39 | Attach completed uploads; validates 1–10 items, ≤3 videos, ≤60 s. |
+| `DELETE /work-posts/:postId/media/:mediaId` | `create_work_posts` (own) | 39, 44 | Removes media, bumps version, resets consent. |
+| `POST /work-posts/:postId/request-consent` | `request_consent` (own) | 41, 44 | Freezes media version; creates pending consent; notifies client. |
+| `POST /work-posts/:postId/publish` | `create_work_posts` (own) | 46, 49 | Sample posts only; verified jobs go through consent + checks. |
+| `POST /work-posts/:postId/hide` | `create_work_posts` (own) | 48 | Reversible; removes from feeds/search. |
+| `POST /work-posts/:postId/unhide` | `create_work_posts` (own) | 48 | Re-index only if consent is still valid. |
+| `PATCH /work-posts/:postId/comments/:commentId` | `hide_comments` (own/any) | 48 | `{status:"hidden"}`; author of the comment can delete own. |
+| `GET /work-posts/:postId/performance` | `view_own_reports` (own) | 79 | Per-post views/likes/saves/comments/shares/enquiries/bookings. |
 | `GET /me/consents` | `decide_withdraw_consent` (own) | 42, 43 | Client's pending and decided consents. |
-| `GET /consents/:consentId` | `decide_withdraw_consent` (own) / `request_consent` (own/team) | 42, 44 | Party view of the exact frozen media/caption. |
+| `GET /consents/:consentId` | `decide_withdraw_consent` (own) / `request_consent` (own) | 42, 44 | Party view of the exact frozen media/caption. |
 | `POST /consents/:consentId/decide` | `decide_withdraw_consent` (own) | 42 | `{decision, limits?}`; allow/limited/decline; appends a new record. |
 | `POST /consents/:consentId/withdraw` | `decide_withdraw_consent` (own) | 43 | Appends `revoked`; unpublishes transactionally. |
-| `POST /consent-qr` | `request_consent` (own/team) | 41, 42 | Creates a short-lived QR token for on-the-spot consent. |
+| `POST /consent-qr` | `request_consent` (own) | 41, 42 | Creates a short-lived QR token for on-the-spot consent. |
 | `GET /consent-qr/:token` | public (signed token) | 42 | Shows the frozen media/caption; token is single-use and expires in 10 min. |
 | `POST /consent-qr/:token/decide` | public (signed token) | 42 | Records the client decision; requires the client to be authenticated or to verify by OTP. |
 | `GET /company/work-posts` | `create_work_posts` (team) | 51 | Owner review queue when company review is enabled. |
@@ -1014,7 +1038,7 @@ Conventions for the tables:
 | Methods and path | Permission (scope) | FRs | Notes |
 |---|---|---|---|
 | `POST /issues` | `create_issues_reports` (own) | 56, 78 | Booking optional; type/priority; attachment uploads; links the booking timeline. |
-| `GET /issues` | auth | 56, 57 | Reporter sees own; support/admin see queue; company owner sees team issues. |
+| `GET /issues` | auth | 51, 52 | Reporter sees own; support/admin see the queue. |
 | `GET /issues/:issueId` | auth | 56, 57 | Party/support projection; internal notes only with `handle_issues_reports`. |
 | `PATCH /issues/:issueId` | `handle_issues_reports` (any) | 57, 59 | Assign, priority, status, due date; state transitions validated. |
 | `GET /issues/:issueId/messages` | auth | 57 | Public thread for the reporter; internal notes for support. |
@@ -1030,15 +1054,15 @@ Conventions for the tables:
 | `GET /surveys` | auth | 62 | Active surveys available to the caller. |
 | `GET /me/surveys` | auth | 62 | Pending and completed surveys. |
 | `POST /surveys/:surveyId/responses` | auth | 62 | Answers validated against question types; one response per trigger/booking. |
-| `POST /surveys` | `manage_profile_services` (own) | 62 | Provider/company custom survey. |
+| `POST /surveys` | `manage_profile_services` (own) | 56 | Provider-built custom survey. |
 | `GET /surveys/:surveyId` | auth | 62 | Owner sees questions; respondents see the active form. |
 | `PATCH /surveys/:surveyId` | `manage_profile_services` (own) | 62 | Draft only; activates/closes. |
 | `POST /surveys/:surveyId/questions` | `manage_profile_services` (own) | 62 | Add/reorder questions. |
 | `PATCH /surveys/:surveyId/questions/:questionId` | `manage_profile_services` (own) | 62 | Edit while draft; not after responses exist. |
 | `DELETE /surveys/:surveyId/questions/:questionId` | `manage_profile_services` (own) | 62 | Draft only. |
-| `GET /surveys/:surveyId/results` | `view_own_reports` (own/team) | 62, 75 | Aggregated answers; no respondent identity unless consented. |
+| `GET /surveys/:surveyId/results` | `view_own_reports` (own) | 62, 75 | Aggregated answers; no respondent identity unless consented. |
 
-### 10.7 Broker and Hiring
+### 10.7 Broker **[dormant]** and Hiring **[active]**
 
 | Methods and path | Permission (scope) | FRs | Notes |
 |---|---|---|---|
@@ -1065,7 +1089,7 @@ Conventions for the tables:
 | `GET /agreements/:agreementId` | auth (party) | 60 | Terms and signature state. |
 | `POST /agreements/:agreementId/sign` | auth (party) | 60 | Stores signature timestamp; active when both sign. |
 
-### 10.8 Payments, Invoices, Ledger and Payouts
+### 10.8 Payments, Invoices, Ledger and Payouts **[dormant — out of scope]**
 
 | Methods and path | Permission (scope) | FRs | Notes |
 |---|---|---|---|
@@ -1077,16 +1101,16 @@ Conventions for the tables:
 | `GET /me/ledger` | `view_own_reports` (own) | 69 | Credits/debits and running balance. |
 | `GET /me/earnings` | `view_own_reports` (own) | 69 | Summary: available, pending, paid. |
 | `POST /payouts` | `view_own_reports` (own) | 69 | Requires `Idempotency-Key`; amount ≤ available balance. |
-| `GET /payouts` | auth | 69 | Caller's payout requests; admin sees all with `configure_platform_fees`. |
+| `GET /payouts` | auth | 69 | Caller's payout requests; admin sees all with `configure_platform`. |
 | `GET /payouts/:payoutId` | auth | 69 | Party/admin view. |
 | `POST /payouts/:payoutId/cancel` | `view_own_reports` (own) | 69 | Requested only. |
-| `GET /admin/payouts` | `configure_platform_fees` (any) | 69, 81 | Approval queue. |
-| `POST /admin/payouts/:payoutId/approve` | `configure_platform_fees` (any) | 69 | Administrator only until `OQ-23` resolves. |
-| `POST /admin/payouts/:payoutId/reject` | `configure_platform_fees` (any) | 69 | Reason required; balance unchanged. |
-| `POST /admin/payouts/:payoutId/mark-paid` | `configure_platform_fees` (any) | 69 | Reference/method; writes the ledger payout entry. |
-| `GET /admin/fee-rules` | `configure_platform_fees` (any) | 69, 82 | Effective rules by scope. |
-| `POST /admin/fee-rules` | `configure_platform_fees` (any) | 69, 82 | New rule; effective date; no retroactive change. |
-| `PATCH /admin/fee-rules/:ruleId` | `configure_platform_fees` (any) | 69, 82 | Deactivate or change effective date. |
+| `GET /admin/payouts` | `configure_platform` (any) | 69, 81 | Approval queue. |
+| `POST /admin/payouts/:payoutId/approve` | `configure_platform` (any) | 69 | Administrator only until `OQ-23` resolves. |
+| `POST /admin/payouts/:payoutId/reject` | `configure_platform` (any) | 69 | Reason required; balance unchanged. |
+| `POST /admin/payouts/:payoutId/mark-paid` | `configure_platform` (any) | 69 | Reference/method; writes the ledger payout entry. |
+| `GET /admin/fee-rules` | `configure_platform` (any) | 69, 82 | Effective rules by scope. |
+| `POST /admin/fee-rules` | `configure_platform` (any) | 69, 82 | New rule; effective date; no retroactive change. |
+| `PATCH /admin/fee-rules/:ruleId` | `configure_platform` (any) | 69, 82 | Deactivate or change effective date. |
 
 ---
 ### 10.9 Conversations, Contact Sharing and Notifications
@@ -1111,9 +1135,9 @@ Conventions for the tables:
 | `PUT /notification-preferences` | auth | 66 | Replace preferences; validates quiet-hours shape/timezone. |
 | `POST /devices` | auth | 66 | Register/refresh an FCM token; idempotent by token. |
 | `DELETE /devices/:deviceId` | auth | 66 | Revoke a push token. |
-| `GET /admin/notification-templates` | `configure_platform_fees` (any) | 82 | Template catalog. |
-| `POST /admin/notification-templates` | `configure_platform_fees` (any) | 82 | Create localized template. |
-| `PATCH /admin/notification-templates/:templateId` | `configure_platform_fees` (any) | 82 | Edit; validates placeholders. |
+| `GET /admin/notification-templates` | `configure_platform` (any) | 82 | Template catalog. |
+| `POST /admin/notification-templates` | `configure_platform` (any) | 82 | Create localized template. |
+| `PATCH /admin/notification-templates/:templateId` | `configure_platform` (any) | 82 | Edit; validates placeholders. |
 
 ### 10.10 Trust, Safety and Risk
 
@@ -1145,43 +1169,43 @@ Conventions for the tables:
 
 | Methods and path | Permission (scope) | FRs | Notes |
 |---|---|---|---|
-| `GET /reports/insights` | `view_own_reports` (own/team) or `view_platform_reports` (any) | 75, 79, 80 | Role-scoped totals and series; filters date/category/provider/location/mode. |
+| `GET /reports/insights` | `view_own_reports` (own) or `view_platform_reports` (any) | 75, 79, 80 | Role-scoped totals and series; filters date/category/provider/location/mode. |
 | `POST /reports/insights/export` | `view_own_reports` / `view_platform_reports` | 76 | `{format:"pdf"\|"csv", filters}`; requires `Idempotency-Key`; returns `202` job. |
 | `GET /reports/exports/:exportId` | auth | 76 | Export status and signed download URL. |
-| `GET /reports/schedules` | `view_own_reports` (own/team) | 77 | Caller's schedules. |
-| `POST /reports/schedules` | `view_own_reports` (own/team) | 77 | Cron/frequency + channel (email/Telegram) + filters. |
-| `PATCH /reports/schedules/:scheduleId` | `view_own_reports` (own/team) | 77 | Pause/resume/change delivery. |
-| `DELETE /reports/schedules/:scheduleId` | `view_own_reports` (own/team) | 77 | Cancel. |
-| `GET /reports/bookings/:bookingId` | `view_own_reports` (own/team/any) | 76 | Printable single-booking report. |
+| `GET /reports/schedules` | `view_own_reports` (own) | 77 | Caller's schedules. |
+| `POST /reports/schedules` | `view_own_reports` (own) | 77 | Cron/frequency + channel (email/Telegram) + filters. |
+| `PATCH /reports/schedules/:scheduleId` | `view_own_reports` (own) | 77 | Pause/resume/change delivery. |
+| `DELETE /reports/schedules/:scheduleId` | `view_own_reports` (own) | 77 | Cancel. |
+| `GET /reports/bookings/:bookingId` | `view_own_reports` (own/any) | 76 | Printable single-booking report. |
 | `GET /admin/dashboard` | `view_platform_reports` (any) | 80 | Platform totals and health indicators. |
 | `GET /admin/reports/platform` | `view_platform_reports` (any) | 80 | Supply/demand heat map data at neighbourhood/grid level. |
-| `GET /admin/users` | `configure_platform_fees` (any) | 81 | Search/filter/paginate users. |
-| `GET /admin/users/:userId` | `configure_platform_fees` (any) | 81 | Full profile, roles, risk/suspension summary. |
-| `PATCH /admin/users/:userId` | `configure_platform_fees` (any) | 81 | Profile/verification-level administrative changes. Account status changes only through `/suspend` and `/unsuspend` so they cannot bypass the audit trail. |
-| `PUT /admin/users/:userId/roles` | `configure_platform_fees` (any) | 5, 81 | Replace role grants; cannot remove the last administrator. |
-| `GET /admin/verifications` | `verify_providers_brokers` (any/limited) | 11, 81 | Pending/approved/rejected queue. |
-| `GET /admin/verifications/:verificationId` | `verify_providers_brokers` (any/limited) | 11 | Documents via signed URLs. |
-| `POST /admin/verifications/:verificationId/approve` | `verify_providers_brokers` (any) | 11, 81 | Sets level, grants badges, notifies provider. |
-| `POST /admin/verifications/:verificationId/reject` | `verify_providers_brokers` (any) | 11, 81 | Reason required. |
-| `GET /admin/categories` | `configure_platform_fees` (any) | 16, 81 | Full tree including inactive. |
-| `POST /admin/categories` | `configure_platform_fees` (any) | 16 | Create root/child. |
-| `PATCH /admin/categories/:categoryId` | `configure_platform_fees` (any) | 16 | Rename/disable/sort. |
-| `POST /admin/categories/:categoryId/move` | `configure_platform_fees` (any) | 16 | Re-parent; cycle check. |
-| `DELETE /admin/categories/:categoryId` | `configure_platform_fees` (any) | 16 | Disable only if services exist. |
-| `GET /admin/meeting-places` | `configure_platform_fees` (any) | 32 | Curated places. |
-| `POST /admin/meeting-places` | `configure_platform_fees` (any) | 32 | Add verified safe place. |
-| `PATCH /admin/meeting-places/:placeId` | `configure_platform_fees` (any) | 32 | Safety notes/active. |
-| `DELETE /admin/meeting-places/:placeId` | `configure_platform_fees` (any) | 32 | Deactivate. |
-| `GET /admin/settings` | `configure_platform_fees` (any) | 82 | All platform settings. |
-| `PUT /admin/settings/:key` | `configure_platform_fees` (any) | 82 | Requires `If-Match`; JSON value validated by key. |
-| `GET /admin/feature-flags` | `configure_platform_fees` (any) | 82 | Flags and rollout. |
-| `PUT /admin/feature-flags/:key` | `configure_platform_fees` (any) | 82 | Requires `If-Match`. |
-| `GET /admin/localization-strings` | `configure_platform_fees` (any) | 82, 84 | Filter by locale/namespace. |
-| `PUT /admin/localization-strings/:locale/:namespace/:key` | `configure_platform_fees` (any) | 82, 84 | Upsert one string; requires `If-Match`. |
+| `GET /admin/users` | `configure_platform` (any) | 81 | Search/filter/paginate users. |
+| `GET /admin/users/:userId` | `configure_platform` (any) | 81 | Full profile, roles, risk/suspension summary. |
+| `PATCH /admin/users/:userId` | `configure_platform` (any) | 81 | Profile/verification-level administrative changes. Account status changes only through `/suspend` and `/unsuspend` so they cannot bypass the audit trail. |
+| `PUT /admin/users/:userId/roles` | `configure_platform` (any) | 5, 81 | Replace role grants; cannot remove the last administrator. |
+| `GET /admin/verifications` | `verify_providers` (any/limited) | 11, 81 | Pending/approved/rejected queue. |
+| `GET /admin/verifications/:verificationId` | `verify_providers` (any/limited) | 11 | Documents via signed URLs. |
+| `POST /admin/verifications/:verificationId/approve` | `verify_providers` (any) | 11, 81 | Sets level, grants badges, notifies provider. |
+| `POST /admin/verifications/:verificationId/reject` | `verify_providers` (any) | 11, 81 | Reason required. |
+| `GET /admin/categories` | `configure_platform` (any) | 16, 81 | Full tree including inactive. |
+| `POST /admin/categories` | `configure_platform` (any) | 16 | Create root/child. |
+| `PATCH /admin/categories/:categoryId` | `configure_platform` (any) | 16 | Rename/disable/sort. |
+| `POST /admin/categories/:categoryId/move` | `configure_platform` (any) | 16 | Re-parent; cycle check. |
+| `DELETE /admin/categories/:categoryId` | `configure_platform` (any) | 16 | Disable only if services exist. |
+| `GET /admin/meeting-places` | `configure_platform` (any) | 32 | Curated places. |
+| `POST /admin/meeting-places` | `configure_platform` (any) | 32 | Add verified safe place. |
+| `PATCH /admin/meeting-places/:placeId` | `configure_platform` (any) | 32 | Safety notes/active. |
+| `DELETE /admin/meeting-places/:placeId` | `configure_platform` (any) | 32 | Deactivate. |
+| `GET /admin/settings` | `configure_platform` (any) | 82 | All platform settings. |
+| `PUT /admin/settings/:key` | `configure_platform` (any) | 82 | Requires `If-Match`; JSON value validated by key. |
+| `GET /admin/feature-flags` | `configure_platform` (any) | 82 | Flags and rollout. |
+| `PUT /admin/feature-flags/:key` | `configure_platform` (any) | 82 | Requires `If-Match`. |
+| `GET /admin/localization-strings` | `configure_platform` (any) | 82, 84 | Filter by locale/namespace. |
+| `PUT /admin/localization-strings/:locale/:namespace/:key` | `configure_platform` (any) | 82, 84 | Upsert one string; requires `If-Match`. |
 | `GET /admin/activity-events` | `view_activity_log` (any/limited) | 83 | Append-only log; filters actor/type/entity/date. |
-| `GET /admin/badges` | `configure_platform_fees` (any) | 11, 63 | Badge catalog. |
-| `POST /admin/providers/:providerId/badges` | `verify_providers_brokers` (any) | 11, 63 | Grant badge. |
-| `DELETE /admin/providers/:providerId/badges/:badgeId` | `verify_providers_brokers` (any) | 11, 63 | Revoke badge with reason. |
+| `GET /admin/badges` | `configure_platform` (any) | 11, 63 | Badge catalog. |
+| `POST /admin/providers/:providerId/badges` | `verify_providers` (any) | 11, 63 | Grant badge. |
+| `DELETE /admin/providers/:providerId/badges/:badgeId` | `verify_providers` (any) | 11, 63 | Revoke badge with reason. |
 
 ### 10.12 Uploads, Files and Meta
 
@@ -1195,7 +1219,7 @@ Conventions for the tables:
 | `GET /files/:fileId` | auth (authorized) | 11, 39 | Metadata and processing status. |
 | `POST /files/:fileId/signed-url` | auth (authorized) | 11, 39 | Short-lived private URL. |
 | `GET /health` | public | — | Liveness only; no dependency details. |
-| `GET /ready` | public | — | Readiness: DB, migrations current, job worker heartbeat. |
+| `GET /ready` | public | — | Readiness: database reachable and no pending TypeORM migrations. Returns `503` with `reason` otherwise. |
 | `GET /openapi.json` | public (non-production) | — | Serves the generated document; disabled in production. |
 
 ---
@@ -1856,108 +1880,97 @@ Additional contract-only decisions (no PDF row exists; conservative and reversib
 | ID | Decision |
 |---|---|
 | `CQ-01` | Legacy property-management routes are not part of this contract; when disabled they return `410 LEGACY_ENDPOINT_DISABLED` (ADR-004). |
-| `CQ-02` | `POST /payouts` and `GET /me/earnings` reuse `view_own_reports` (own) because the PDF matrix has no payout permission row. Confirmed in `ROLES-MATRIX.md` §12; payout approval uses `configure_platform_fees` (admin). No `finance` role. |
+| `CQ-02` | `POST /payouts` and `GET /me/earnings` reuse `view_own_reports` (own) because the PDF matrix has no payout permission row. Confirmed in `ROLES-MATRIX.md` §12; payout approval uses `configure_platform` (admin). No `finance` role. |
 | `CQ-03` | `POST /job-posts` is open to any authenticated user because FREQ-60 grants gig posting to clients and company providers and the matrix has no gig row. Object policy restricts edit/close to the poster. |
 | `CQ-04` | `POST /bookings/:id/payments` is authorized by `book_service` (client) or `check_in_check_out` (provider/staff) because the matrix has no "record payment" row. The provider cannot record a payment for a booking they are not assigned to. |
 | `CQ-05` | Anonymous callers may read published provider profiles, services, categories, work posts, meeting places, KB articles and public config, matching matrix row 1 ("Yes" for all roles). No anonymous write exists. |
 | `CQ-06` | A user may hold several roles. `POST /auth/role` switches the active role used for UI and audit; the active role never narrows the account's effective grants. A role the user does not hold returns `403 FORBIDDEN`. |
 | `CQ-07` | `Idempotency-Key` is mandatory on the six writes listed in §6.1; a missing key on those routes returns `400 MALFORMED_REQUEST` with `details.required_header`. |
-| `CQ-08` | The administrator console (users, categories, settings, templates, localization, fee rules, payouts) is authorized by matrix row 18 (`configure_platform_fees`, any) because the PDF has no separate user-management row. Support's limited verification/moderation access remains row 17/11/14. |
+| `CQ-08` | The administrator console (users, categories, settings, templates, localization, fee rules, payouts) is authorized by matrix row 18 (`configure_platform`, any) because the PDF has no separate user-management row. Support's limited verification/moderation access remains row 17/11/14. |
 | `CQ-09` | Reviews, surveys, conversations, device registration and company membership acceptance have no explicit matrix row; they require an authenticated party and apply the object policy. They never grant a domain action beyond what the caller's roles already allow. |
 
 ---
 
 ## 18. FR → Endpoint Coverage
 
-All 85 FRs are either mapped below or explicitly deferred. `FREQ-22` is the only deferred FR. In this appendix a bare `:id` abbreviates the canonical parameter name used in §10 (`:bookingId`, `:providerId`, `:postId`, …); the OpenAPI document always uses the explicit name.
+Revision 2 defines 72 FREQ rows (FREQ-1…47 and FREQ-51…75). FREQ-48, 49 and 50, and FREQ-76…83, are dangling references in the source PDF and are not invented here; they are covered by the post, portfolio and comment behaviour of FREQ-36…47. In this appendix a bare `:id` abbreviates the canonical parameter name used in §10 (`:bookingId`, `:providerId`, `:postId`, …); the OpenAPI document always uses the explicit name.
 
 | FR | Operations | Contract notes |
 |---|---|---|
-| FREQ-1 | `POST /auth/register`, `PATCH /auth/me` | Account type sets initial roles; age ≥ 18 enforced server-side for provider/broker. |
+| FREQ-1 | `POST /auth/register`, `PATCH /auth/me` | Account type is `client` or `provider`; age ≥ 18 enforced for provider. |
 | FREQ-2 | `POST /auth/otp/send`, `POST /auth/otp/verify` | Same challenge endpoint for registration and login-step verification. |
 | FREQ-3 | `POST /auth/login`, `/refresh`, `/logout`, `/logout-all`, `GET /auth/sessions` | Device-bound rotating refresh; reuse revokes the chain. |
 | FREQ-4 | `POST /auth/password/forgot`, `/reset` | Identical response for unknown identifiers; reset revokes all sessions. |
-| FREQ-5 | `GET /auth/me`, `POST /auth/role`, `PUT /admin/users/:userId/roles` | Multi-role; active role in the token; last administrator cannot be demoted. |
-| FREQ-6 | `GET/PATCH /companies/:id`, `/invites`, `/members` | Invite tokens expire; removal reassigns or blocks open jobs. |
-| FREQ-7 | `/auth/mfa/*` | TOTP only; recovery codes hashed. |
-| FREQ-8 | `GET/PUT /me/provider-profile`, `PUT .../skills` | Private profile; public projection via `/providers/:id`. |
-| FREQ-9 | `GET/POST/PATCH/DELETE /me/service-areas` | Radius or polygon; at least one default area. |
-| FREQ-10 | `/me/working-hours`, `/me/schedule-exceptions`, `/me/availability`, `/me/availability/blocks` | Overlap-free replace; blocks rejected if an active booking overlaps. |
-| FREQ-11 | `/verifications`, `/verifications/me`, `/admin/verifications/*`, `/admin/providers/:id/badges` | Signed document URLs; level/badge granted only by authorized reviewers. |
-| FREQ-12 | `GET /providers/:id`, `/providers/:id/work-posts`, `/providers/:id/reviews` | Public projection; exact home coordinates never returned. |
-| FREQ-13 | `/services` CRUD, `/services/:id/media` | Category, pricing model, duration, allowed modes; versioned updates. |
-| FREQ-14 | `GET/PUT /services/:id/travel-bands` | Bands plus free radius; no gaps/overlaps; L-4 computed server-side. |
-| FREQ-15 | `/services/:id/packages`, `/services/:id/addons` | Active-only public reads; soft delete. |
-| FREQ-16 | `GET /categories`, `/admin/categories/*` | Tree with cycle check; disable instead of delete when referenced. |
-| FREQ-17 | `GET /providers`, `GET /services` | Filter matrix in §5.3; geo parameters required for near-me. |
-| FREQ-18 | `GET /providers?sort=score`, `?sort=distance\|rating\|price` | L-1 server-side; `map_pin` is coarse; list and map use the same result set. |
-| FREQ-19 | `/saved-places` CRUD | Owner-only; max 20; 404 for another user's place. |
-| FREQ-20 | `POST/DELETE/PATCH /providers/:id/follow` | `is_favorite` independent of follow; idempotent. |
-| FREQ-21 | `GET /work-posts` | Published only; feed ranking weights are server configuration. |
-| FREQ-22 | — | **Deferred** per GAP-ANALYSIS. No endpoint; no natural-language filter input in v1. |
-| FREQ-23 | `POST /bookings` | Direct booking requires an open slot; returns `SLOT_UNAVAILABLE` with alternatives. |
-| FREQ-24 | `/bookings/:id/offers` | Multiple pending offers; accept-one-rejects-others transaction. |
-| FREQ-25 | `POST /bookings`, `/reschedule`, `/confirm` | Per-resource mutex + overlap check incl. travel buffers; 409 on conflict. |
-| FREQ-26 | `/bookings/:id/mode-proposals` | Exactly one mode; change requires both parties; remote is not a mode. |
-| FREQ-27 | `POST /bookings` (`location`), `.../third-location-proposals` | Client place, provider place or third location; pin stored once. |
-| FREQ-28 | `/bookings/:id/reschedule`, `/cancel` | Window/fee from the stored snapshot; slot released on cancel. |
-| FREQ-29 | `/recurring-bookings`, `/waiting-list` | RRULE validated; first occurrence checked; waiting list is not a hold. |
-| FREQ-30 | `/bookings/:id/confirm`, `/decline` | Provider/staff only; idempotent with `expected_version`. |
-| FREQ-31 | `/bookings/:id/timeline`, `/available-actions` | Ordered party-visible history; actions are advisory. |
-| FREQ-32 | `GET /bookings/:id/suggested-meeting-places` | Midpoint coarsened; verified public places only. |
-| FREQ-33 | `/bookings/:id/third-location-proposals/*` | Lock only when both accept; counter-proposals allowed. |
-| FREQ-34 | `GET /bookings/:id/eta` | Routing adapter; `source`/`stale` exposed; navigation is a client deep link. |
-| FREQ-35 | `/bookings/:id/location-shares`, `GET .../location`, Socket.IO `booking.location.updated` | Only during the trip; cleared on check-in/stop; no history. |
-| FREQ-36 | `/bookings/:id/check-in-codes`, `/check-ins` | Code returned once, stored hashed, one-time, expiry per OQ-12, 3 attempts. |
-| FREQ-37 | `POST /bookings/:id/no-show` + expiry/no-show job | Grace window configurable (default 15 min); outcome recorded and risk-signalled. |
-| FREQ-38 | `GET /me/ready-to-post` | Completed bookings in the last 30 days without a post; OQ-53 override extends. |
-| FREQ-39 | `POST /work-posts`, `POST .../media`, `/uploads` | 1–10 items, ≤3 videos, ≤60 s; resumable upload; magic-byte check. |
-| FREQ-40 | `POST/PATCH /work-posts/:id` | Caption, tags, area, cover, price range, `book_service` CTA data. |
-| FREQ-41 | `POST /work-posts/:id/request-consent`, `POST /consent-qr` | Freezes `media_version`; shows exact media/caption; QR single-use, 10 min. |
-| FREQ-42 | `POST /consents/:id/decide`, `POST /consent-qr/:token/decide` | allow/limited/decline/later; limits object; append-only record. |
-| FREQ-43 | `POST /consents/:id/withdraw` | New `revoked` record; unpublish in the same transaction; feed/search invalidation. |
-| FREQ-44 | `POST /work-posts/:id/publish`, media add/remove | Publish blocked without effective consent; media change bumps version and resets consent. |
-| FREQ-45 | `GET /admin/moderation/*` + moderation job | Automated unsafe/duplicate check enqueues flagged posts; reviewer decision audited. |
-| FREQ-46 | `POST /work-posts/:id/publish`, `GET /work-posts`, `/providers/:id/work-posts` | Published posts appear in profile, feed, category and search. |
-| FREQ-47 | `POST/DELETE /work-posts/:id/engagements`, follow, conversations | Like/save/comment/share/follow/message all available from a post. |
-| FREQ-48 | `PATCH/DELETE /work-posts/:id`, `/hide`, `/unhide`, `PATCH .../comments/:id` | Hide is reversible; unhide re-checks consent; comments hideable by owner/team/admin. |
-| FREQ-49 | `POST /work-posts` (`type=sample`), `/publish` | No booking link, no verified-job badge. |
-| FREQ-50 | `POST /bookings` (`source_post_id`), `POST /conversations` (`post_enquiry`), `GET /work-posts/:id/performance` | Attribution stored and reported per post. |
-| FREQ-51 | `GET /company/work-posts`, `/approve`, `/reject` | Owner review queue when enabled; rejection returns to staff with a reason. |
-| FREQ-52 | `/broker/roster` CRUD | Commission rate snapshot applies to future bookings only. |
-| FREQ-53 | `POST /broker/requests`, `GET /broker/requests/:id`, `GET .../suggestions` | Client request routed to a broker; broker accepts and receives ranked suggestions. |
-| FREQ-54 | `POST /broker/requests/:id/offers` | Creates the booking + `broker_quote`; markup or flat fee; `price_visible_to_client`; client never sees margin. |
-| FREQ-55 | `/conversations` (3 participants), `GET /broker/commissions` | Commission ledger scoped to the broker. |
-| FREQ-56 | `POST /issues`, `GET /issues`, `GET /issues/:id` | Booking-linked or platform-level; reporter sees own. |
-| FREQ-57 | `/issues/:id/messages`, `PATCH`, `/resolve`, `/close`, `/reopen` | Public replies and internal notes separated; outcome recorded; audit. |
-| FREQ-58 | `GET /kb-articles`, `GET /kb-articles/:slug` | Published/localized only; article suggestions are a client query, not an endpoint. |
-| FREQ-59 | `GET /issues/:id/sla` + SLA job | Due time, 80 % reminder, escalation to admin flag (OQ-43). |
-| FREQ-60 | `/job-posts`, `/applications`, `/agreements` | Poster manages applications; both parties sign; `CQ-03` authorization. |
-| FREQ-61 | `POST/GET /bookings/:id/reviews`, `GET /reviews/me` | Completed/settled only, one per party, 14-day window, 1–5. |
-| FREQ-62 | `/surveys`, `/me/surveys`, `/surveys/:id/responses`, `/surveys/:id/results` | Automatic post-completion/issue surveys plus provider-built surveys; aggregated results. |
-| FREQ-63 | `GET /me/badges`, `/admin/badges`, publish check | Verified-job badge qualification per OQ-19; revocation audited. |
-| FREQ-64 | `/conversations/*`, Socket.IO message events | REST authoritative; photos/voice notes; keyset pagination. |
-| FREQ-65 | `/bookings/:id/contact-share-requests`, `/grant`, `/decline`, `/revoke` | Mutual agreement; either party can revoke; masking restored immediately. |
-| FREQ-66 | `/notifications`, `/notification-preferences`, `/devices` | Push/SMS/email/Telegram; quiet hours; critical bypass. |
-| FREQ-67 | `POST/GET /bookings/:id/payments`, `POST /payments/webhooks/:provider` | Cash + sandbox mobile money; card disabled by flag; amount derived server-side. |
-| FREQ-68 | `POST /bookings/:id/payments` (`kind`), `GET /invoices/:id`, `GET /bookings/:id/invoice` | Deposit/balance/partial supported; PDF invoice from snapshot. |
-| FREQ-69 | `/me/ledger`, `/me/earnings`, `/payouts`, `/admin/payouts`, `/admin/fee-rules` | Exact split; payout debits ledger only on `paid`; admin approves. |
-| FREQ-70 | `POST /payments/:id/refunds`, `POST /issues/:id/resolve` | Full/partial, balanced reversal, idempotent, linked to issue outcome. |
-| FREQ-71 | `/trusted-contacts`, `/bookings/:id/location-shares` | Max 5 contacts; trip details shared only while a share is active. |
-| FREQ-72 | `POST /sos`, `GET/PATCH /sos/:id` | Never rate-blocked; alerts contacts and support with current location. |
-| FREQ-73 | `/user-blocks`, `POST /reports`, `GET /reports/me` | Block hides feed/chat interactions; report status visible to the reporter. |
-| FREQ-74 | `GET /admin/risk-flags`, `/review`, `/admin/users/:id/suspend`, `/admin/blacklist` | Automatic flags from cancellations/complaints/price patterns; hashed identifiers only. |
-| FREQ-75 | `GET /reports/insights` | Role-scoped; filters date/category/provider/location(area)/mode. |
-| FREQ-76 | `POST /reports/insights/export`, `GET /reports/exports/:id`, `GET /reports/bookings/:id` | Async PDF/CSV; single-booking printable report. |
-| FREQ-77 | `/reports/schedules` CRUD | Email/Telegram delivery; pause/resume; filters stored. |
-| FREQ-78 | `POST /reports`, `GET /admin/reports`, `PATCH /admin/reports/:id` | Incident reports across all listed types; status tracked; safety may link an issue. |
-| FREQ-79 | `GET /work-posts/:id/performance`, `GET /reports/insights` | Views/likes/saves/comments/shares/messages/bookings per post. |
-| FREQ-80 | `GET /admin/dashboard`, `GET /admin/reports/platform` | Platform totals and supply/demand heat map at area/grid level (OQ-41). |
-| FREQ-81 | `/admin/users*`, `/admin/verifications*`, `/admin/moderation/*`, `/admin/categories*` | Console operations; every mutation audited. |
-| FREQ-82 | `/admin/settings`, `/admin/feature-flags`, `/admin/notification-templates`, `/admin/localization-strings`, `/admin/fee-rules` | `If-Match` required; validated by key. |
-| FREQ-83 | `GET /admin/activity-events` | Append-only; support sees issue/moderation subset only. |
-| FREQ-84 | `GET /config`, `GET /i18n/:locale`, `Accept-Language` | EN + AM mechanism; seeded English strings, Amharic content pending (OQ-33). |
-| FREQ-85 | `POST/PUT/POST /uploads*`, `Idempotency-Key` | Resumable upload; offline queue replays idempotently and surfaces conflicts. |
+| FREQ-5 | `GET /auth/me`, `POST /auth/role`, `PUT /admin/users/:userId/roles` | Multi-role across the four canonical roles; active role in the token; last administrator cannot be demoted. |
+| FREQ-6 | `/auth/mfa/*` | Optional TOTP for `provider` and `administrator`; recovery codes hashed. |
+| FREQ-7 | `GET/PUT /me/provider-profile`, `PUT .../skills` | Private profile; public projection via `/providers/:id`. |
+| FREQ-8 | `GET/POST/PATCH/DELETE /me/service-areas` | Radius or polygon; at least one default area; supported meeting modes. |
+| FREQ-9 | `/me/working-hours`, `/me/schedule-exceptions`, `/me/availability`, `/me/availability/blocks` | Overlap-free replace; blocks rejected if an active booking overlaps. |
+| FREQ-10 | `/verifications`, `/verifications/me`, `/admin/verifications/*`, `/admin/providers/:id/badges` | Signed document URLs; `level_granted` and badges only by authorized reviewers. |
+| FREQ-11 | `GET /providers/:id`, `/providers/:id/work-posts`, `/providers/:id/reviews` | Public projection with ratings, badges, services and the Work tab; exact home coordinates never returned. |
+| FREQ-12 | `/services` CRUD, `/services/:id/media` | One of the four categories, pricing model, duration, allowed modes; versioned updates. |
+| FREQ-13 | `/services/:id/packages`, `/services/:id/addons`, `/recurring-bookings` | Packages, add-ons and recurring services. |
+| FREQ-14 | `GET /categories`, `/admin/categories/*` | Four-category tree with cycle check; disable instead of delete when referenced. |
+| FREQ-15 | `GET /providers`, `GET /services` | Filters: category, price, rating, available today, verified only, meeting mode. |
+| FREQ-16 | `GET /providers?sort=score`, `?sort=distance\|rating\|price` | Server-side blended score; list and map use the same result set; `map_pin` is coarse. |
+| FREQ-17 | `/saved-places` CRUD | Owner-only; max 20; 404 for another user's place. |
+| FREQ-18 | `POST/DELETE/PATCH /providers/:id/follow` | Favorite and follow are independent of each other; idempotent. |
+| FREQ-19 | `GET /work-posts` | Published only; feed ranked by distance, recency, engagement and reputation. |
+| FREQ-20 | — | **Deferred.** Natural-language-to-filter conversion is low priority; no endpoint in revision 2. |
+| FREQ-21 | `POST /bookings` | Direct booking requires an open slot; returns `SLOT_UNAVAILABLE` with alternatives. |
+| FREQ-22 | `/bookings/:id/offers` | Request-and-offers flow; multiple pending offers; accept-one-rejects-others transaction. |
+| FREQ-23 | `POST /bookings`, `/reschedule`, `/confirm` | Per-resource mutex + overlap check including travel buffers; 409 on conflict. |
+| FREQ-24 | `/bookings/:id/mode-proposals` | Exactly one mode; change requires both parties; remote is not a mode. |
+| FREQ-25 | `POST /bookings` (`location`), `.../third-location-proposals` | Client place, provider place or third location; pin stored once. |
+| FREQ-26 | `/bookings/:id/reschedule`, `/cancel` | Window and fee from the stored snapshot; slot released on cancel. |
+| FREQ-27 | `/recurring-bookings`, `/waiting-list` | RRULE validated; first occurrence checked; waiting list is not a hold. |
+| FREQ-28 | `/bookings/:id/confirm`, `/decline` | Provider only, on own bookings; idempotent with `expected_version`. |
+| FREQ-29 | `/bookings/:id/timeline`, `/available-actions` | Ordered party-visible history; actions are advisory. |
+| FREQ-30 | `GET /bookings/:id/suggested-meeting-places` | Midpoint coarsened; verified public places only. |
+| FREQ-31 | `/bookings/:id/third-location-proposals/*` | Lock only when both accept; counter-proposals allowed. |
+| FREQ-32 | `/bookings/:id/on-the-way`, `/location-shares`, `GET .../location`, Socket.IO `booking.location.updated` | Live location only during the trip; cleared on check-in/stop; no history. |
+| FREQ-33 | `/bookings/:id/check-in-codes`, `/check-ins` | Code returned once, stored hashed, one-time, expiry per OQ-12, 3 attempts. |
+| FREQ-34 | `POST /bookings/:id/no-show` + expiry/no-show job | Grace window configurable (default 15 min); outcome recorded and risk-signalled. |
+| FREQ-35 | `GET /me/ready-to-post` | Completed bookings in the last 30 days without a post; administrator override extends. |
+| FREQ-36 | `POST /work-posts`, `POST .../media`, `/uploads` | 1–10 items, ≤3 videos, ≤60 s; resumable upload; magic-byte check. |
+| FREQ-37 | `POST/PATCH /work-posts/:id` | Caption, service tag, tags, neighborhood area, cover, price range, `book_service` CTA. |
+| FREQ-38 | `POST /work-posts/:id/request-consent`, `POST /consent-qr` | Freezes `media_version`; shows exact media and caption; QR single-use, 10 min. |
+| FREQ-39 | `POST /consents/:id/decide`, `POST /consent-qr/:token/decide` | allow/limited/decline/later; limits object; append-only record. |
+| FREQ-40 | `POST /consents/:id/withdraw` | New `revoked` record; unpublish in the same transaction; feed/search invalidation. |
+| FREQ-41 | `POST /work-posts/:id/publish`, media add/remove | Publish blocked without effective consent; media change bumps version and resets consent. |
+| FREQ-42 | `GET /admin/moderation/*` + moderation job | Automated unsafe/duplicate check enqueues flagged posts; reviewer decision audited. |
+| FREQ-43 | `POST /work-posts/:id/publish`, `GET /work-posts`, `/providers/:id/work-posts` | Approved posts appear in profile, feed, category feeds and search. |
+| FREQ-44 | `POST/DELETE /work-posts/:id/engagements`, follow, conversations, `POST /bookings` (`source_post_id`) | Like/save/comment/share/follow/message/book from a post. |
+| FREQ-45 | `PATCH/DELETE /work-posts/:id`, `/hide`, `/unhide`, `PATCH .../comments/:id` | Hide is reversible; unhide re-checks consent; providers hide comments on own posts, support/admin any. |
+| FREQ-46 | `POST /work-posts` (`type=sample`), `/publish` | No booking link, no verified-job badge, no identifiable clients. |
+| FREQ-47 | `POST /bookings` (`source_post_id`), `POST /conversations` (`post_enquiry`), `GET /work-posts/:id/performance` | Attribution stored and reported per post. |
+| FREQ-51 | `POST /issues`, `GET /issues`, `GET /issues/:id` | Booking-linked or platform-level; reporter sees own. |
+| FREQ-52 | `/issues/:id/messages`, `PATCH`, `/resolve`, `/close`, `/reopen` | Public replies and internal notes separated; outcome recorded (resolved/refund/warning/suspension); audited. |
+| FREQ-53 | `GET /kb-articles`, `GET /kb-articles/:slug` | Published and localized only; suggestions are a client query. |
+| FREQ-54 | `GET /issues/:id/sla` + SLA job | Due time, 80 % reminder, escalation to an administrator flag. |
+| FREQ-55 | `POST/GET /bookings/:id/reviews`, `GET /reviews/me` | Completed only, one per party, 14-day window; four dimensions quality/punctuality/communication/value. |
+| FREQ-56 | `/surveys`, `/me/surveys`, `/surveys/:id/responses`, `/surveys/:id/results` | Automatic post-completion/issue surveys plus provider-built surveys; aggregated results. |
+| FREQ-57 | `GET /me/badges`, `/admin/badges`, publish check | Aggregated scores and verified-job badge qualification; revocation audited. |
+| FREQ-58 | `/conversations/*`, Socket.IO message events | REST authoritative; photos and voice notes; keyset pagination. |
+| FREQ-59 | `POST /bookings/:id/contact-share-requests`, `/grant`, `/decline`, `/revoke` | Mutual agreement; either party can revoke; masking restored immediately. |
+| FREQ-60 | `/notifications`, `/notification-preferences`, `/devices` | Push via FCM and SMS per preferences and quiet hours; critical bypass. |
+| FREQ-61 | — | **Out of scope.** Settlement is cash or external; no payment endpoint is mounted. |
+| FREQ-62 | `/trusted-contacts`, `/bookings/:id/location-shares` | Max 5 contacts; trip details shared only while a share is active. |
+| FREQ-63 | `/user-blocks`, `POST /reports`, `GET /reports/me` | Block hides feed and chat interactions; report status visible to the reporter. |
+| FREQ-64 | `GET /admin/risk-flags`, `/review`, `/admin/users/:id/suspend` | Automatic flags from cancellations, complaints and price patterns; hashed identifiers only. |
+| FREQ-65 | `GET /reports/insights` | Role-scoped; filters date, category, provider, location (area) and meeting mode. |
+| FREQ-66 | `POST /reports/insights/export`, `GET /reports/exports/:id`, `GET /reports/bookings/:id` | Async PDF and CSV; single-booking printable report. |
+| FREQ-67 | `/reports/schedules` CRUD | Email delivery only in revision 2; pause/resume; filters stored. |
+| FREQ-68 | `POST /reports`, `GET /admin/reports`, `PATCH /admin/reports/:id` | Incident reports across the listed types; `subject_type`/`subject_id` and `outcome` tracked. |
+| FREQ-69 | `GET /work-posts/:id/performance`, `GET /reports/insights` | Views, likes, saves, comments, shares, messages and bookings per post. |
+| FREQ-70 | `GET /admin/dashboard`, `GET /admin/reports/platform` | Platform totals and supply/demand heat map at area/grid level. |
+| FREQ-71 | `/admin/users*`, `/admin/verifications*`, `/admin/moderation/*`, `/admin/categories*` | Administrator console operations; every mutation audited. |
+| FREQ-72 | `/admin/settings`, `/admin/feature-flags`, `/admin/notification-templates`, `/admin/localization-strings` | `If-Match` required; validated by key. |
+| FREQ-73 | `GET /admin/activity-events` | Append-only; support sees the issue/moderation subset only. |
+| FREQ-74 | `GET /config`, `GET /i18n/:locale`, `Accept-Language` | English and Amharic mechanism; seeded English strings, Amharic content pending. |
+| FREQ-75 | `POST/PUT/POST /uploads*`, `Idempotency-Key` | Resume-safe upload; offline queue replays idempotently and surfaces conflicts. |
+
+**Revision-2 note.** Rows for FREQ-48…50 and FREQ-76…83 do not exist; their intended behaviour is covered by FREQ-36…47 and FREQ-58…60. Payment, invoice and payout endpoints are intentionally absent (ADR-009), not deferred.
 
 ---
 
@@ -1967,9 +1980,9 @@ All 85 FRs are either mapped below or explicitly deferred. `FREQ-22` is the only
 
 | Check | Result |
 |---|---|
-| Permission keys used | Exactly the 19 matrix keys; no invented key. |
-| Roles referenced | Only the seven PDF roles; no `finance`, `manager`, `technician`, `super_admin`. |
-| FR coverage | 85/85 accounted for; 84 mapped, FREQ-22 deferred. |
+| Permission keys used | Exactly the 18 revision-2 matrix keys; no invented key. |
+| Roles referenced | Only the four revision-2 roles (`client`, `provider`, `support_agent`, `administrator`); no retired broker/company role. |
+| FR coverage | Revision 2: 72 defined FREQ; 71 mapped, FREQ-20 deferred (low-priority natural-language search), FREQ-61 out of scope (payments); FREQ-48…50 and FREQ-76…83 are source-document gaps, not new requirements. |
 | Operations catalogued | 307 path+method rows across 12 domains. |
 | Money fields | All integer minor units with explicit `currency`; no float/string amounts. |
 | Identifiers | UUID strings; no integer primary keys exposed. |
@@ -1984,10 +1997,9 @@ All 85 FRs are either mapped below or explicitly deferred. `FREQ-22` is the only
 |---|---|---|
 | Booking overlap depends on the application mutex, not a DB constraint | Double booking under a bug or bypass | Mandatory 10-case concurrency suite (SCHEMA §9); integration test must run parallel transactions against MySQL 8. |
 | 307 operations exceed the original 128-route surface | Implementation and test load | Generate handlers from OpenAPI; enforce the route-inventory test; deliver by domain in Phase 4 waves. |
-| `view_own_reports` reused for payouts and earnings (`CQ-02`) | Authorization may be too broad or too narrow | Confirmed in `ROLES-MATRIX.md` §12: payout request is own-only and approval is administrator-only; no new role. |
 | Job posts open to any authenticated user (`CQ-03`) | Spam/low-quality gigs | Object policy + report/moderation + rate limit. |
-| Payout approval left to administrators (`OQ-23`) | Throughput bottleneck | Admin-only in v1; revisit only with product owner. |
-| Amharic content not supplied (`OQ-33`) | FREQ-84 partially met | Ship mechanism and English seed; flag as external dependency. |
+| Dormant payment tables remain in the schema | Accidental activation or confusion | Routes are not mounted; `SBMS_PAYMENTS_ENABLED=false`; ADR-009 records the intent. |
+| Amharic content not supplied (`OQ-33`) | FREQ-74 partially met | Ship mechanism and English seed; flag as external dependency. |
 | No PSTN integration (`OQ-45`) | "Route calls through the app" is only partially met | Masked numbers + consent-gated dialler; flag for future integration. |
 | In-memory Socket.IO adapter | Single realtime instance | Documented deployment constraint; shared adapter before scale-out. |
 | Response validation cost in production | Latency | Validate in test/staging; production behind a flag. |

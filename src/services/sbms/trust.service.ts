@@ -189,9 +189,19 @@ export async function createReport(
   }
   const id = uuidv4();
   await dataSource.query(
-    `INSERT INTO reports (id, reporter_id, target_type, target_id, reason, details)
-     VALUES (?, ?, ?, ?, ?, ?)`,
-    [id, viewer.id, input.targetType, input.targetId, input.reason, input.details ?? null],
+    `INSERT INTO reports
+       (id, reporter_id, target_type, target_id, subject_type, subject_id, reason, details)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      id,
+      viewer.id,
+      input.targetType,
+      input.targetId,
+      input.targetType,
+      input.targetId,
+      input.reason,
+      input.details ?? null,
+    ],
   );
   const rows = await dataSource.query('SELECT * FROM reports WHERE id = ?', [id]);
   return rows[0];
@@ -224,12 +234,13 @@ export async function adminUpdateReport(
   input: { status?: string; reviewerId?: string; outcome?: string },
 ): Promise<unknown> {
   if (!isPlatform(viewer)) throw sbmsError('Forbidden', 403, 'FORBIDDEN');
-  if (input.status && !['pending', 'reviewed', 'resolved', 'dismissed'].includes(input.status)) {
+  if (input.status && !['new', 'in_review', 'resolved', 'dismissed'].includes(input.status)) {
     throw sbmsError('Invalid report status', 400, 'VALIDATION_FAILED');
   }
   const fields: string[] = [];
   const values: unknown[] = [];
   if (input.status !== undefined) { fields.push('status = ?'); values.push(input.status); }
+  if (input.outcome !== undefined) { fields.push('outcome = ?'); values.push(input.outcome); }
   if (input.reviewerId !== undefined) { fields.push('reviewer_id = ?'); values.push(input.reviewerId); }
   else { fields.push('reviewer_id = COALESCE(reviewer_id, ?)'); values.push(viewer.id); }
   if (!fields.length) throw sbmsError('No fields to update', 400, 'NO_FIELDS');

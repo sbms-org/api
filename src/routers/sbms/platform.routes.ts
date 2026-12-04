@@ -8,8 +8,8 @@ import PlatformController from '../../controllers/sbms/platform.controller';
 
 const router: Router = Router();
 const reports = [sbmsAuth, requireAnyPermission(['view_own_reports', 'view_platform_reports'])];
-const admin = [sbmsAuth, requirePermission('configure_platform_fees')];
-const verifier = [sbmsAuth, requirePermission('verify_providers_brokers')];
+const admin = [sbmsAuth, requirePermission('configure_platform')];
+const verifier = [sbmsAuth, requirePermission('verify_providers')];
 
 // Reporting
 router.get('/reports/insights', ...reports, PlatformController.insights);

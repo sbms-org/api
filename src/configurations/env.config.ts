@@ -161,6 +161,20 @@ function buildConfig() {
       pmEnabled: bool('LEGACY_PM_ENABLED', false),
     },
 
+    sbms: {
+      /**
+       * Revision 2 (Requirement Analysis and Design Report-1.pdf) puts
+       * payment settlement, invoicing, fees and payouts out of scope. The
+       * routes remain implemented for a future release but are not mounted
+       * unless this flag is explicitly enabled.
+       */
+      paymentsEnabled: bool('SBMS_PAYMENTS_ENABLED', false),
+      /** Broker roster/request surface — retired by revision 2. */
+      brokerEnabled: bool('SBMS_BROKER_ENABLED', false),
+      /** Company/team surface — retired by revision 2. */
+      companiesEnabled: bool('SBMS_COMPANIES_ENABLED', false),
+    },
+
     upload: {
       dir: str('UPLOADS_DIR', './uploads'),
     },

@@ -1,9 +1,9 @@
 # SBMS Database Schema (MySQL 8)
 
-> **Status:** Phase 1, Step 1.4 deliverable.
+> **Status:** design of record, aligned to revision 2 (Requirement Analysis and Design Report-1.pdf).
 > **Engine:** MySQL-compatible InnoDB. The design uses enforced `CHECK` constraints and `SKIP LOCKED`; coordinates use indexed latitude/longitude columns so managed engines without spatial types remain supported.
-> **Decisions applied:** [`DECISIONS.md`](./DECISIONS.md) ADR-001…ADR-007. Features are from [`SBMS-REQUIREMENTS-EXTRACT.md`](./SBMS-REQUIREMENTS-EXTRACT.md); waves are from [`GAP-ANALYSIS.md`](./GAP-ANALYSIS.md); execution is in [`MIGRATION-PLAN.md`](./MIGRATION-PLAN.md).
-> **No code, migration, or database is created by this step.** This is the design of record that Phase 2 migrations must implement.
+> **Decisions applied:** [`DECISIONS.md`](./DECISIONS.md) ADR-001…ADR-009. Features are from [`SBMS-REQUIREMENTS-EXTRACT.md`](./SBMS-REQUIREMENTS-EXTRACT.md); revision-2 deltas are in [`REVISION-2-DELTA.md`](./REVISION-2-DELTA.md).
+> **Implementation:** migrations `0001`…`0020` implement this design. Revision 2 is applied by `0020-revision2-rbac-verification`.
 
 ---
 
@@ -117,7 +117,7 @@ Identity root for every actor.
 
 ---
 
-### 3.2 `roles` — FREQ-5, ADR-003
+### 3.2 `roles` — FREQ-5, ADR-008
 
 | Column | Type | Constraints |
 |---|---|---|
@@ -127,11 +127,13 @@ Identity root for every actor.
 | `is_system` | `TINYINT(1)` | NOT NULL DEFAULT 1 |
 | `created_at` / `updated_at` | `DATETIME(3)` | NOT NULL |
 
-Seeded rows (exactly seven, `OQ-01`): `client`, `provider`, `company_owner`, `company_staff`, `broker`, `support_agent`, `administrator`.
+Seeded rows (exactly four, revision 2 Table 2.4): `client`, `provider`, `support_agent`, `administrator`.
+
+Retired rows `company_owner`, `company_staff` and `broker` are deleted when unreferenced by `user_roles`; otherwise they remain with no grants and are inert. They must not be assigned to new users.
 
 ---
 
-### 3.3 `permissions` — 19 rows of PDF Table 3.31
+### 3.3 `permissions` — 18 rows of PDF Table 3.31
 
 | Column | Type | Constraints |
 |---|---|---|
@@ -142,9 +144,9 @@ Seeded rows (exactly seven, `OQ-01`): `client`, `provider`, `company_owner`, `co
 
 Seeded codes, exactly as catalogued in the extract §4.1:
 
-`search_providers_browse_feed`, `book_service`, `manage_profile_services`, `confirm_decline_bookings`, `check_in_check_out`, `create_work_posts`, `request_consent`, `decide_withdraw_consent`, `engage_posts`, `hide_comments`, `moderate_posts_comments`, `manage_broker_roster_quotes`, `create_issues_reports`, `handle_issues_reports`, `view_own_reports`, `view_platform_reports`, `verify_providers_brokers`, `configure_platform_fees`, `view_activity_log`.
+`search_providers_browse_feed`, `book_service`, `manage_profile_services`, `confirm_decline_bookings`, `check_in_check_out`, `create_work_posts`, `request_consent`, `decide_withdraw_consent`, `engage_posts`, `hide_comments`, `moderate_posts_comments`, `create_issues_reports`, `handle_issues_reports`, `view_own_reports`, `view_platform_reports`, `verify_providers`, `configure_platform`, `view_activity_log`.
 
-No invented permissions. Adding one requires an ADR.
+No invented permissions. Adding one requires an ADR. `manage_broker_roster_quotes`, `verify_providers_brokers` and `configure_platform_fees` are retired by migration `0020`.
 
 ---
 
@@ -157,7 +159,7 @@ No invented permissions. Adding one requires an ADR.
 | `scope` | `VARCHAR(16)` | NOT NULL; CHECK in (`own`,`team`,`assigned`,`for_client`,`any`,`limited`) |
 | `created_at` | `DATETIME(3)` | NOT NULL |
 
-`scope` is the value from the PDF matrix row for that role. Absence of a row means **no** permission (deny by default). Mapping: `Yes` → `any` for global actions (search, engage, create issue/report) and `own` for actions on the actor's records (book, view own reports); `Own` → `own`; `Team` → `team`; `Assigned` → `assigned`; `For client` → `for_client`; `Any` → `any`; `Limited` → `limited`. Route permission is necessary but never sufficient: the domain policy layer always checks ownership or party membership. The PDF matrix has no `company_owner` column: that role is seeded from the **Provider** column, with `team` scope wherever the provider row says `own`, because the owner manages the company's records (FREQ-6, FREQ-51). `limited` is deliberately not quantified by the PDF (`OQ-05`); the policy layer treats it as a static, read-only allow-list defined in `ROLES-MATRIX.md` §6 and defaults to no rows until an administrator enables a subset. `for_client` authority comes from `broker_requests` (while accepted) or `bookings.broker_id`, never from the provider roster link alone.
+`scope` is the value from the PDF matrix row for that role. Absence of a row means **no** permission (deny by default). Mapping: `Yes` → `any` for global actions (search, engage, create issue/report) and `own` for actions on the actor's records (book, check-in, view own reports); `Own` → `own`; `Any` → `any`; `Limited` → `limited`. Route permission is necessary but never sufficient: the domain policy layer always checks ownership or party membership. Revision 2 has no company, staff, broker or `team`/`assigned`/`for_client` grant; the legacy scope values remain valid in the CHECK constraint for dormant data but are not seeded. `limited` is deliberately not quantified by the PDF; the policy layer treats it as the static, read-only allow-list defined in `ROLES-MATRIX.md` §5.
 
 ---
 
@@ -446,6 +448,7 @@ Both are snapshotted into the booking price at confirmation; later edits never c
 | `user_id` | `CHAR(36)` | NOT NULL, FK → `users.id` ON DELETE CASCADE |
 | `document_keys` | `JSON` | NOT NULL (private object keys) |
 | `level_requested` | `TINYINT UNSIGNED` | NOT NULL, CHECK 0…3 |
+| `level_granted` | `TINYINT UNSIGNED` | NULL (set on approval by migration `0020`) |
 | `status` | `VARCHAR(12)` | NOT NULL DEFAULT `pending`; CHECK in (`pending`,`approved`,`rejected`,`expired`) |
 | `reviewed_by` | `CHAR(36)` | NULL, FK → `users.id` ON DELETE SET NULL |
 | `reviewed_at` | `DATETIME(3)` | NULL |
@@ -454,7 +457,7 @@ Both are snapshotted into the booking price at confirmation; later edits never c
 
 **Indexes.** `idx_verifications_queue (status, created_at)`, `idx_verifications_user (user_id, created_at)`.
 
-`document_keys` are never public; the API returns short-lived signed URLs only to the owner and to `verify_providers_brokers` holders. Approval increments `provider_profiles.verification_level`; `provider_comes` bookings require level ≥ 1 (BR-18).
+`document_keys` are never public; the API returns short-lived signed URLs only to the owner and to `verify_providers` holders. Approval sets `level_granted`, updates `users.verification_level` and increments `provider_profiles.verification_level`; `provider_comes` bookings require level ≥ 1 (BR-18).
 
 ### 4.13 `provider_badges` — FREQ-11, 63
 
@@ -863,7 +866,7 @@ A broker request is the client's pre-booking intent: it exists before a provider
 
 ### 11.5 `payouts` — FREQ-69, `OQ-23`
 
-`id` PK, `owner_type` CHECK in (`provider`,`broker`), `owner_id` FK → users, `amount_minor BIGINT`, `currency`, `status` CHECK in (`requested`,`approved`,`rejected`,`paid`,`cancelled`), `method` CHECK in (`bank`,`mobile_money`,`cash`), `reference VARCHAR(100) NULL`, `requested_at`, `decided_by NULL`, `decided_at NULL`, `paid_at NULL`, `note VARCHAR(500)`, `idempotency_key VARCHAR(120)`, `created_at`, `updated_at`. `UNIQUE (owner_id, idempotency_key)`, index `(status, requested_at)`. Approval requires `configure_platform_fees`? **No** — the PDF does not name a payout approver (`OQ-23`); until resolved, only `administrator` may approve, recorded as a conservative default.
+`id` PK, `owner_type` CHECK in (`provider`,`broker`), `owner_id` FK → users, `amount_minor BIGINT`, `currency`, `status` CHECK in (`requested`,`approved`,`rejected`,`paid`,`cancelled`), `method` CHECK in (`bank`,`mobile_money`,`cash`), `reference VARCHAR(100) NULL`, `requested_at`, `decided_by NULL`, `decided_at NULL`, `paid_at NULL`, `note VARCHAR(500)`, `idempotency_key VARCHAR(120)`, `created_at`, `updated_at`. `UNIQUE (owner_id, idempotency_key)`, index `(status, requested_at)`. Payouts are **out of scope in revision 2** (ADR-009); the table is dormant. Historically the approval used the administrator permission now named `configure_platform`.
 
 ### 11.6 `fee_rules` — FREQ-69, 82, BR-17, BR-26
 
@@ -1388,13 +1391,14 @@ Migrations are versioned, reviewed, and must have working `up` **and** `down`. O
 | 0010 | `communication` | `conversations`, `conversation_participants`, `messages`, `contact_share_consents`, `notification_preferences`, `notifications`, `notification_templates` |
 | 0011 | `platform_ops` | `activity_events`, `report_summaries`, `report_schedules`, `platform_settings`, `feature_flags`, `localization_strings`, `jobs`, `idempotency_keys`, `upload_sessions`, `surveys`, `survey_questions`, `survey_responses`, `survey_answers` |
 | 0012 | `append_only_guards` | Triggers for protected tables; the runtime privilege script is applied separately by the database owner |
-| 0013 | `seeds` | Roles, permissions, role-permission matrix (69 rows), 4 root categories + `uncategorized`, default fee rule, settings, EN catalog |
+| 0013 | `seeds` | Revision-1 seed: 7 roles, 19 permissions, 69 grants, 5 categories, default fee rule, settings, EN catalog. Migration `0020` transforms this to the revision-2 4/18/42 seed. |
 | 0014 | `offer_type_client_counter` | Implementation correction: widens `booking_offers.chk_offer_type` to allow the client counter-offer defined by API-CONTRACT §10.4. No new tables. |
 | 0015 | `survey_ownership` | Adds `surveys.created_by`, `surveys.title`, `surveys.updated_at`; widens `chk_survey_status` to `draft`/`active`/`closed`. `survey_questions`/`survey_answers` keep the 0011 shape. |
 | 0016 | `agreement_signatures` | Adds `agreements.poster_signed_at`, `applicant_signed_at`, `updated_at` and a `pending_signature` status so FR 60 activates an agreement only after both parties sign. |
 | 0017 | `conversation_mute` | Adds `conversation_participants.muted_until` for the per-participant mute in API-CONTRACT §10.9. |
 | 0018 | `payout_statuses` | Widens `payouts.chk_payout_status` to include `cancelled` and `rejected`; `down` maps those rows to `failed` before restoring the narrower check. |
 | 0019 | `booking_engagement` | Adds `bookings.version`; widens `check_ins.code` to 128 characters; adds `check_in_codes` (hashed one-time arrive/finish codes) and `booking_mode_proposals` (two-party meeting-mode change). |
+| 0020 | `revision2_rbac_verification` | Revision-2 alignment: adds `verifications.level_granted` and `users.verification_level`; retires the company/broker roles and broker permission; renames `verify_providers_brokers` → `verify_providers` and `configure_platform_fees` → `configure_platform`; replaces grants with the 42-row Table 3.31 matrix; renames the four categories; adds review dimensions; maps issue/report states and priorities; adds report subject/outcome columns; records `in_app_payments_enabled=false`. |
 
 **Gate for Phase 2:** `migrate:up` from empty → `migrate:down` to empty → `migrate:up` again succeeds on the target MySQL-compatible engine; `EXPLAIN` confirms the overlap and coordinate indexes; the seed diff matches PDF Table 3.31 exactly.
 
@@ -1494,7 +1498,7 @@ Every FR from 1 to 85 is accounted for. FREQ-22 is the only deferred requirement
 | Append-only consent supports withdrawal without mutation | ✅ `supersedes_id` |
 | Migration order and rollback path defined | ✅ §20 |
 | No legacy table reused for SBMS concepts | ✅ |
-| Seeds match PDF roles/permissions exactly | ✅ §21 |
+| Seeds match PDF roles/permissions exactly | ✅ revision 2: 4 roles, 18 permissions, 42 grants (`0020`) |
 | No code or database changed in this step | ✅ |
 
 ---
