@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { body } from 'express-validator';
 import { sbmsAuth } from '../../middlewares/sbms-auth';
-import { requireAnyPermission, requirePermission } from '../../middlewares/sbms-rbac';
+import { requireAnyPermission, requirePermission, requireRole } from '../../middlewares/sbms-rbac';
 import { sbmsValidate } from '../../middlewares/sbms-validate';
 import { sbmsErrorHandler } from '../../middlewares/sbms-error-handler';
 import PlatformController from '../../controllers/sbms/platform.controller';
@@ -10,10 +10,15 @@ const router: Router = Router();
 const reports = [sbmsAuth, requireAnyPermission(['view_own_reports', 'view_platform_reports'])];
 const admin = [sbmsAuth, requirePermission('configure_platform')];
 const verifier = [sbmsAuth, requirePermission('verify_providers')];
+const adminOnly = [sbmsAuth, requireRole('administrator')];
 
 // Reporting
 router.get('/reports/insights', ...reports, PlatformController.insights);
-router.post('/reports/insights/export', ...reports, PlatformController.createExport);
+router.post(
+  '/reports/insights/export',
+  ...adminOnly,
+  PlatformController.createExport,
+);
 router.get('/reports/exports/:exportId', sbmsAuth, PlatformController.getExport);
 router.get(
   '/reports/schedules',
@@ -69,13 +74,13 @@ router.get('/admin/verifications', ...verifier, PlatformController.verifications
 router.get('/admin/verifications/:verificationId', ...verifier, PlatformController.getVerification);
 router.post(
   '/admin/verifications/:verificationId/approve',
-  ...verifier,
+  ...adminOnly,
   sbmsValidate([body('level_granted').optional().isInt({ min: 1, max: 3 })]),
   PlatformController.approveVerification,
 );
 router.post(
   '/admin/verifications/:verificationId/reject',
-  ...verifier,
+  ...adminOnly,
   sbmsValidate([body('rejection_reason').isString().trim().notEmpty()]),
   PlatformController.rejectVerification,
 );
@@ -125,13 +130,13 @@ router.get(
 router.get('/admin/badges', ...admin, PlatformController.badges);
 router.post(
   '/admin/providers/:providerId/badges',
-  ...verifier,
+  ...adminOnly,
   sbmsValidate([body('badge_type').isString().notEmpty()]),
   PlatformController.grantBadge,
 );
 router.delete(
   '/admin/providers/:providerId/badges/:badgeId',
-  ...verifier,
+  ...adminOnly,
   sbmsValidate([body('reason').isString().trim().notEmpty()]),
   PlatformController.revokeBadge,
 );

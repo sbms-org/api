@@ -88,3 +88,24 @@ export function requireAnyPermission(permissionCodes: string[]) {
     SbmsApiResponse.error(req, res, 403, 'FORBIDDEN', 'Permission denied');
   };
 }
+
+/**
+ * requireRole(roleCode)
+ * Restricts an operation to accounts holding a specific canonical role.
+ * Used where a permission is shared but the final decision is narrower than
+ * the grant scope (for example support agents may read but not grant
+ * verification badges).
+ */
+export function requireRole(roleCode: string) {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    const sbmsUser = req.sbmsUser;
+    if (!sbmsUser) {
+      SbmsApiResponse.error(req, res, 401, 'UNAUTHORIZED', 'Authentication required');
+      return;
+    }
+    if (sbmsUser.roles.includes(roleCode)) {
+      return next();
+    }
+    SbmsApiResponse.error(req, res, 403, 'FORBIDDEN', 'Role not permitted');
+  };
+}
