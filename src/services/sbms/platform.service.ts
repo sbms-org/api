@@ -275,7 +275,8 @@ export async function getDashboard(): Promise<unknown> {
      FROM payments WHERE status IN ('completed','partial_refund')`,
   );
   const issues = await dataSource.query(
-    `SELECT COUNT(*) AS open FROM issues WHERE status IN ('open','in_progress')`,
+    `SELECT COUNT(*) AS open FROM issues
+     WHERE status IN ('new','in_review','waiting_for_user','escalated','reopened')`,
   );
   return {
     users: {

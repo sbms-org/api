@@ -54,7 +54,11 @@ export async function listUsers(opts: {
 
   const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
   const data: unknown[] = await dataSource.query(
-    `SELECT u.id, u.phone, u.email, u.full_name, u.is_active, u.is_verified_phone, u.created_at, u.updated_at
+    `SELECT u.id, u.phone, u.email, u.full_name, u.is_active, u.is_verified_phone,
+            u.created_at, u.updated_at,
+            (SELECT GROUP_CONCAT(r.code ORDER BY r.code SEPARATOR ',')
+             FROM user_roles ur JOIN roles r ON r.id = ur.role_id
+             WHERE ur.user_id = u.id AND ur.is_active = 1) AS role_codes
      FROM users u ${where} ORDER BY u.created_at ASC, u.id ASC LIMIT ?`,
     [...params, limit + 1],
   );
@@ -78,7 +82,12 @@ export async function listUsers(opts: {
 
 export async function getUser(id: string): Promise<unknown> {
   const rows = await dataSource.query(
-    'SELECT id, phone, email, full_name, is_active, is_verified_phone, created_at, updated_at FROM users WHERE id = ? LIMIT 1',
+    `SELECT u.id, u.phone, u.email, u.full_name, u.is_active, u.is_verified_phone,
+            u.created_at, u.updated_at,
+            (SELECT GROUP_CONCAT(r.code ORDER BY r.code SEPARATOR ',')
+             FROM user_roles ur JOIN roles r ON r.id = ur.role_id
+             WHERE ur.user_id = u.id AND ur.is_active = 1) AS role_codes
+     FROM users u WHERE u.id = ? LIMIT 1`,
     [id],
   );
   if (!rows?.length) throw makeError('User not found', 404, 'USER_NOT_FOUND');
