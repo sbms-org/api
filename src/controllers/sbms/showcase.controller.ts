@@ -50,6 +50,22 @@ const ShowcaseController = {
     } catch (err) { return next(err); }
   },
 
+  async listFeed(req: Request, res: Response, next: NextFunction) {
+    try {
+      return SbmsApiResponse.success(
+        req,
+        res,
+        await ShowcaseService.listWorkPosts({
+          providerId: str(req.query.provider_id),
+          providerUserId: str(req.query.provider_user_id),
+          categoryId: str(req.query.category_id),
+          limit: str(req.query.limit) ? Number(req.query.limit) : undefined,
+          cursor: str(req.query.cursor),
+        }),
+      );
+    } catch (err) { return next(err); }
+  },
+
   async get(req: Request, res: Response, next: NextFunction) {
     try {
       return SbmsApiResponse.success(
