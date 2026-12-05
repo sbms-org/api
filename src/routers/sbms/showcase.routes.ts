@@ -22,6 +22,12 @@ router.post(
   ShowcaseController.create,
 );
 router.get('/me/work-posts', ...own, ShowcaseController.listMine);
+router.get(
+  '/work-posts',
+  sbmsAuth,
+  requirePermission('search_providers_browse_feed'),
+  ShowcaseController.listFeed,
+);
 router.get('/work-posts/:postId', sbmsAuth, ShowcaseController.get);
 router.patch(
   '/work-posts/:postId',

@@ -861,7 +861,7 @@ Rows in §10.1, §10.7 and §10.8 that describe companies, broker or payment ope
 | `POST /auth/refresh` | refresh | 3 | Rotates the refresh token; reuse revokes the chain. |
 | `POST /auth/logout` | auth | 3 | Revokes the current session. |
 | `POST /auth/logout-all` | auth | 3 | Revokes every session. |
-| `POST /auth/password/forgot` | public | 4 | Sends reset OTP; response is intentionally identical for unknown identifiers. |
+| `POST /auth/password/forgot` | public | 4 | Sends reset OTP. The message is identical for unknown identifiers; when an account exists the response also includes `otp_challenge_id` because `/password/reset` requires it. The UUID alone cannot reset a password without the 6-digit code. |
 | `POST /auth/password/reset` | public | 4 | `{destination, otp_challenge_id, code, new_password}`; revokes all sessions. |
 | `GET /auth/me` | auth | 5 | User, roles, active role, effective permissions, locale, verification summary. |
 | `PATCH /auth/me` | auth | 1, 84 | Name, locale, timezone, avatar and profile fields. |

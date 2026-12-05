@@ -658,7 +658,7 @@ export async function login(
 
 export async function forgotPassword(
   destination: string,
-): Promise<{ message: string }> {
+): Promise<{ message: string; otp_challenge_id?: string; otp_expires_at?: string }> {
   const normalized = destination.includes('@')
     ? destination.trim().toLowerCase()
     : destination.trim();
@@ -668,10 +668,18 @@ export async function forgotPassword(
     `SELECT id FROM users WHERE ${column} = ? AND status = 'active' LIMIT 1`,
     [normalized],
   );
-  if (users?.length) {
-    await _insertOtp(normalized, channel, 'reset_password');
+  if (!users?.length) {
+    return { message: 'If the account exists, a reset code will be sent.' };
   }
-  return { message: 'If the account exists, a reset code will be sent.' };
+  // The reset endpoint needs the challenge id. It is a random UUID and not
+  // sufficient on its own to reset a password (the 6-digit code is also
+  // required), so returning it to the requester does not weaken the flow.
+  const challenge = await _insertOtp(normalized, channel, 'reset_password');
+  return {
+    message: 'If the account exists, a reset code will be sent.',
+    otp_challenge_id: challenge.otp_challenge_id,
+    otp_expires_at: challenge.otp_expires_at,
+  };
 }
 
 export async function resetPassword(

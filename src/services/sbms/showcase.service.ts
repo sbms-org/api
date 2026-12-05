@@ -252,6 +252,67 @@ export async function listMyWorkPosts(
   };
 }
 
+export async function listWorkPosts(filters: {
+  providerId?: string;
+  providerUserId?: string;
+  categoryId?: string;
+  limit?: number;
+  cursor?: string;
+}): Promise<unknown> {
+  const conditions = ["wp.status = 'published'"];
+  const params: unknown[] = [];
+  if (filters.providerUserId) {
+    conditions.push('wp.provider_user_id = ?');
+    params.push(filters.providerUserId);
+  }
+  if (filters.providerId) {
+    conditions.push('pp.id = ?');
+    params.push(filters.providerId);
+  }
+  if (filters.categoryId) {
+    conditions.push('wp.category_id = ?');
+    params.push(filters.categoryId);
+  }
+  if (filters.cursor) {
+    conditions.push('wp.created_at < ?');
+    params.push(new Date(filters.cursor));
+  }
+  const limit = Math.min(Math.max(filters.limit ?? 20, 1), 100);
+  const rows = await dataSource.query(
+    `SELECT wp.*, pp.display_name AS provider_display_name, pp.avg_rating AS provider_rating,
+            pp.verification_level AS provider_verification_level
+       FROM work_posts wp
+       JOIN provider_profiles pp ON pp.user_id = wp.provider_user_id
+      WHERE ${conditions.join(' AND ')}
+      ORDER BY wp.created_at DESC
+      LIMIT ?`,
+    [...params, limit + 1],
+  );
+  const page = rows.slice(0, limit);
+  const items = await Promise.all(
+    page.map(async (post: Record<string, any>) => {
+      const media = await dataSource.query(
+        'SELECT * FROM work_post_media WHERE post_id = ? ORDER BY sort_order',
+        [post.id],
+      );
+      return {
+        ...projectPost(post, media, await latestConsent(dataSource, post.id)),
+        provider: {
+          id: post.provider_id,
+          user_id: post.provider_user_id,
+          display_name: post.provider_display_name,
+          rating_avg: post.provider_rating,
+          verification_level: post.provider_verification_level,
+        },
+      };
+    }),
+  );
+  return {
+    items,
+    next_cursor: rows.length > limit ? page[page.length - 1].created_at : null,
+  };
+}
+
 export async function updateWorkPost(
   postId: string,
   viewer: BookingViewer,
