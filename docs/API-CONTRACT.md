@@ -1855,7 +1855,7 @@ The property-management routes are frozen behind `LEGACY_PM_ENABLED=false` (ADR-
 
 | OQ | Contract decision |
 |---|---|
-| OQ-05 | Support gets read-only verification and moderation queues, redacted aggregate platform reports, and activity events filtered to issue/moderation actions. Admin gets full access. The OpenAPI uses `x-scope: limited` for support on those operations. |
+| OQ-05 | Support gets read-only verification and moderation queues, redacted aggregate platform reports, and activity events filtered to issue/moderation/report actions. Admin gets full access. The OpenAPI uses `x-scope: limited` for support on those operations. |
 | OQ-06 | Consent decision and withdrawal are client-only. A provider may call `request_consent` and read status for own bookings; a provider call to `/consents/:id/decide` or `/withdraw` returns `403 FORBIDDEN`. |
 | OQ-07 | Company staff may manage team services/posts and read team reports; confirm/decline and check-in are allowed only when `assigned_staff_id` matches. Company-level settings and commission changes are owner-only. |
 | OQ-09 | Multiple offers per booking are allowed while `requested`/`offered`; accepting one moves the booking to `confirmed` and rejects the rest in the same transaction. |
@@ -1867,7 +1867,7 @@ The property-management routes are frozen behind `LEGACY_PM_ENABLED=false` (ADR-
 | OQ-19 | The verified-job badge is computed at publish time; `GET /work-posts/:id` returns `badges` so the client never infers qualification. |
 | OQ-20 | Remote services set `is_remote=true`; for a remote booking, `mode` and `location` are `null`, `travel_fee_minor=0`, GPS endpoints return `422 UNPROCESSABLE_STATE`, and completion requires evidence media. No fourth mode exists. |
 | OQ-23 | Payout statuses are `requested/approved/rejected/paid`; only an administrator may approve. The provider's request is authorized by `view_own_reports` (own) because the matrix has no payout row — recorded as `CQ-02` in §19. |
-| OQ-37 | `GET /admin/activity-events` never supports update/delete; support sees only issue/moderation events. |
+| OQ-37 | `GET /admin/activity-events` never supports update/delete; support sees only issue/moderation/report events; login, role and configuration audit stay administrator-only. |
 | OQ-38 | Quiet hours are `{start,end,timezone}`; OTP, SOS and safety notifications bypass them regardless of preferences. |
 | OQ-41 | Report and heat-map responses use neighbourhood/grid identifiers, never coordinates or addresses. |
 | OQ-42 | `available_today` and report day boundaries use the provider/caller timezone, default `Africa/Addis_Ababa`. |
@@ -1966,7 +1966,7 @@ Revision 2 defines 72 FREQ rows (FREQ-1…47 and FREQ-51…75). FREQ-48, 49 and 
 | FREQ-70 | `GET /admin/dashboard`, `GET /admin/reports/platform` | Platform totals and supply/demand heat map at area/grid level. |
 | FREQ-71 | `/admin/users*`, `/admin/verifications*`, `/admin/moderation/*`, `/admin/categories*` | Administrator console operations; every mutation audited. |
 | FREQ-72 | `/admin/settings`, `/admin/feature-flags`, `/admin/notification-templates`, `/admin/localization-strings` | `If-Match` required; validated by key. |
-| FREQ-73 | `GET /admin/activity-events` | Append-only; support sees the issue/moderation subset only. |
+| FREQ-73 | `GET /admin/activity-events` | Append-only; support sees the issue/moderation/report subset only. |
 | FREQ-74 | `GET /config`, `GET /i18n/:locale`, `Accept-Language` | English and Amharic mechanism; seeded English strings, Amharic content pending. |
 | FREQ-75 | `POST/PUT/POST /uploads*`, `Idempotency-Key` | Resume-safe upload; offline queue replays idempotently and surfaces conflicts. |
 

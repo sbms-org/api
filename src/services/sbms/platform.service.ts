@@ -9,6 +9,7 @@
 import { v4 as uuidv4 } from 'uuid';
 import { dataSource } from '../../configurations/db.config';
 import { sbmsError } from '../../utils/sbms-errors';
+import { SUPPORT_ACTIVITY_ENTITY_TYPES } from '../../utils/sbms-activity';
 import { BookingViewer } from './bookings.service';
 
 const PLATFORM_ROLES = new Set(['support_agent', 'administrator']);
@@ -662,17 +663,43 @@ export async function putLocalization(
   return rows[0];
 }
 
-export async function listActivityEvents(filters: {
-  actorId?: string;
-  type?: string;
-  entityType?: string;
-  entityId?: string;
-  from?: string;
-  to?: string;
-  limit?: number;
-}): Promise<unknown[]> {
+const ADMINISTRATOR_ROLE = 'administrator';
+
+/**
+ * Read the append-only activity log.
+ *
+ * Administrators see everything. Every other platform role (support agents)
+ * sees only the entity types tied to the queues they handle — issues,
+ * moderation and reports. Login history, role changes and configuration
+ * events stay administrator-only.
+ */
+export async function listActivityEvents(
+  viewer: BookingViewer,
+  filters: {
+    actorId?: string;
+    type?: string;
+    entityType?: string;
+    entityId?: string;
+    from?: string;
+    to?: string;
+    limit?: number;
+  },
+): Promise<unknown[]> {
   const conditions: string[] = [];
   const params: unknown[] = [];
+
+  if (!viewer.roles.includes(ADMINISTRATOR_ROLE)) {
+    if (filters.entityType && !SUPPORT_ACTIVITY_ENTITY_TYPES.includes(
+      filters.entityType as (typeof SUPPORT_ACTIVITY_ENTITY_TYPES)[number],
+    )) {
+      throw sbmsError('Activity scope not available', 403, 'FORBIDDEN');
+    }
+    conditions.push(
+      `entity_type IN (${SUPPORT_ACTIVITY_ENTITY_TYPES.map(() => '?').join(', ')})`,
+    );
+    params.push(...SUPPORT_ACTIVITY_ENTITY_TYPES);
+  }
+
   if (filters.actorId) { conditions.push('actor_id = ?'); params.push(filters.actorId); }
   if (filters.type) { conditions.push('type = ?'); params.push(filters.type); }
   if (filters.entityType) { conditions.push('entity_type = ?'); params.push(filters.entityType); }

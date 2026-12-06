@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto';
 import { v4 as uuidv4 } from 'uuid';
 import { dataSource } from '../../configurations/db.config';
 import { sbmsError } from '../../utils/sbms-errors';
+import { recordActivity } from '../../utils/sbms-activity';
 import { BookingViewer } from './bookings.service';
 import { suspendUser, unsuspendUser } from './users.service';
 
@@ -20,6 +21,10 @@ const PLATFORM_ROLES = new Set(['support_agent', 'administrator']);
 
 function isPlatform(viewer: BookingViewer): boolean {
   return viewer.roles.some((role) => PLATFORM_ROLES.has(role));
+}
+
+function staffRole(viewer: BookingViewer): string {
+  return viewer.roles.includes('administrator') ? 'administrator' : 'support_agent';
 }
 
 export async function listTrustedContacts(viewer: BookingViewer): Promise<unknown[]> {
@@ -250,6 +255,14 @@ export async function adminUpdateReport(
     values,
   );
   if (!result?.affectedRows) throw sbmsError('Report not found', 404, 'REPORT_NOT_FOUND');
+  await recordActivity({
+    type: 'report.updated',
+    actorId: viewer.id,
+    actorRole: staffRole(viewer),
+    entityType: 'report',
+    entityId: reportId,
+    payload: { status: input.status, outcome: input.outcome },
+  });
   const rows = await dataSource.query('SELECT * FROM reports WHERE id = ?', [reportId]);
   return rows[0];
 }
@@ -276,6 +289,14 @@ export async function reviewRiskFlag(
     [`\n[review ${new Date().toISOString()} by ${viewer.id}: ${input.action}${input.note ? ` — ${input.note}` : ''}]`, flagId],
   );
   const updated = await dataSource.query('SELECT * FROM risk_flags WHERE id = ?', [flagId]);
+  await recordActivity({
+    type: 'moderation.risk_flag_reviewed',
+    actorId: viewer.id,
+    actorRole: staffRole(viewer),
+    entityType: 'moderation',
+    entityId: flagId,
+    payload: { action: input.action, note: input.note ?? null },
+  });
   return updated[0];
 }
 
