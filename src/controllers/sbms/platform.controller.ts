@@ -191,7 +191,7 @@ const PlatformController = {
   },
   async activity(req: Request, res: Response, next: NextFunction) {
     try {
-      return SbmsApiResponse.success(req, res, await PlatformService.listActivityEvents({
+      return SbmsApiResponse.success(req, res, await PlatformService.listActivityEvents(viewer(req), {
         actorId: str(req.query.actor_id), type: str(req.query.type),
         entityType: str(req.query.entity_type), entityId: str(req.query.entity_id),
         from: str(req.query.from), to: str(req.query.to),

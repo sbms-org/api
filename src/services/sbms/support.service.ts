@@ -8,6 +8,7 @@
 import { v4 as uuidv4 } from 'uuid';
 import { dataSource } from '../../configurations/db.config';
 import { sbmsError } from '../../utils/sbms-errors';
+import { recordActivity } from '../../utils/sbms-activity';
 import { BookingViewer } from './bookings.service';
 
 interface QueryManager {
@@ -20,6 +21,10 @@ const ISSUE_PRIORITIES = new Set(['normal', 'high', 'urgent']);
 
 function isPlatform(viewer: BookingViewer): boolean {
   return viewer.roles.some((role) => PLATFORM_ROLES.has(role));
+}
+
+function staffRole(viewer: BookingViewer): string {
+  return viewer.roles.includes('administrator') ? 'administrator' : 'support_agent';
 }
 
 async function loadIssue(manager: QueryManager, issueId: string): Promise<Record<string, any>> {
@@ -208,6 +213,19 @@ export async function updateIssue(
     `UPDATE issues SET ${fields.join(', ')}, updated_at = NOW(3) WHERE id = ?`,
     values,
   );
+  await recordActivity({
+    type: 'issue.updated',
+    actorId: viewer.id,
+    actorRole: staffRole(viewer),
+    entityType: 'issue',
+    entityId: issueId,
+    payload: {
+      status: input.status,
+      priority: input.priority,
+      assigned_to: input.assignedTo,
+      due_at: input.dueAt,
+    },
+  });
   return getIssue(issueId, viewer);
 }
 
@@ -287,7 +305,16 @@ export async function resolveIssue(
         `Outcome: ${input.outcome}${input.note ? ` — ${input.note}` : ''}`,
       ],
     );
-    return getIssue(issueId, viewer);
+    const result = await getIssue(issueId, viewer);
+    await recordActivity({
+      type: 'issue.resolved',
+      actorId: viewer.id,
+      actorRole: staffRole(viewer),
+      entityType: 'issue',
+      entityId: issueId,
+      payload: { outcome: input.outcome, refund_amount_minor: input.refundAmountMinor },
+    });
+    return result;
   });
 }
 
