@@ -290,7 +290,7 @@ export async function resolveIssue(
     throw sbmsError('A refund outcome requires refund_amount_minor', 400, 'VALIDATION_FAILED');
   }
 
-  return dataSource.transaction(async (manager) => {
+  await dataSource.transaction(async (manager) => {
     await manager.query(
       `UPDATE issues SET status = 'resolved', updated_at = NOW(3) WHERE id = ?`,
       [issueId],
@@ -305,17 +305,23 @@ export async function resolveIssue(
         `Outcome: ${input.outcome}${input.note ? ` — ${input.note}` : ''}`,
       ],
     );
-    const result = await getIssue(issueId, viewer);
-    await recordActivity({
-      type: 'issue.resolved',
-      actorId: viewer.id,
-      actorRole: staffRole(viewer),
-      entityType: 'issue',
-      entityId: issueId,
-      payload: { outcome: input.outcome, refund_amount_minor: input.refundAmountMinor },
-    });
-    return result;
+    await manager.query(
+      `INSERT INTO activity_events
+         (id, type, actor_id, actor_role, entity_type, entity_id, payload, occurred_at)
+       VALUES (?, 'issue.resolved', ?, ?, 'issue', ?, ?, NOW(3))`,
+      [
+        uuidv4(),
+        viewer.id,
+        staffRole(viewer),
+        issueId,
+        JSON.stringify({
+          outcome: input.outcome,
+          refund_amount_minor: input.refundAmountMinor ?? null,
+        }),
+      ],
+    );
   });
+  return getIssue(issueId, viewer);
 }
 
 export async function closeIssue(
