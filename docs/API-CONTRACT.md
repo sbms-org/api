@@ -1787,31 +1787,39 @@ x-rate-limit: writes
 
 The contract is designed so each client can be migrated independently, per domain, without a second source of truth.
 
-| Client | Auth | Data | Realtime | Removal gate |
+| Client | Auth | Data | Realtime | State |
 |---|---|---|---|---|
-| `admin/` | `/auth` login + refresh cookie; administrator role required | Generated admin client; no Supabase | Socket.IO `admin:moderation`, `admin:support` | No `@supabase`, `VITE_SUPABASE_*`, `pg`, or Prisma client remains. |
-| `web/` | `/auth` login + refresh cookie | Generated web client; no Supabase | Socket.IO user/booking/conversation rooms | Same, plus no pharmacy modules without SBMS screens. |
-| `mobile/` | `/auth` login + refresh in secure storage | Generated Dart client or a thin typed wrapper | Socket.IO + FCM device registration | No Supabase init, no pharmacy API modules. |
-| `landing/` | None | Public config/categories only | None | No Supabase; SBMS content. |
+| `admin/` | `/auth` login + HttpOnly refresh cookie; platform role required | Thin wrappers in `src/services/` | Socket.IO `admin:moderation`, `admin:support` | Rebuilt; no `@supabase`, `VITE_SUPABASE_*`, `pg` or Prisma client. |
+| `web/` | `/auth` login + HttpOnly refresh cookie | Thin wrappers in `src/services/` | Socket.IO user/booking/conversation rooms | Rebuilt; no pharmacy or payment modules. |
+| `mobile/` | `/auth` login + refresh in secure storage | Typed `SbmsApi` wrapper | Socket.IO + FCM device registration | Rebuilt; no Supabase init or pharmacy modules. |
+| `landing/` | None | Public config/categories only | None | Public SBMS content only. |
 
 Rules:
 
-- One generated client per frontend, produced from the same `openapi.yaml`.
+- Each frontend keeps a thin typed wrapper over `/api/v1`; `GET /openapi.json` is the bootstrap contract.
 - A shared wrapper adds: base URL, access-token injection, refresh-on-401 with a single-flight lock, `Idempotency-Key` generation, cursor helpers, error-code mapping, and locale header.
-- No client constructs a URL by string concatenation; all paths come from the generated client.
+- Endpoint paths live in the wrapper, never inline in a component.
 - No client decides authorization; it hides UI it cannot use, but the server is authoritative.
 - Web stores access tokens in memory and the refresh token in an HttpOnly cookie; mobile uses the OS secure store.
 - Offline queue entries carry an `Idempotency-Key` and are replayed in order; conflicts are surfaced, never silently overwritten.
 
-### 15.1 Authentication migration sequence
+### 15.1 Authentication state
 
-The current web and admin auth services/slices still use Supabase and browser token storage. Mobile auth is Supabase-backed despite already having a shared `ApiClient`; the public landing site has no authentication flow.
+The Supabase migration is complete. Web, admin and mobile authenticate only
+against the SBMS API.
 
-1. **Web and admin:** migrate login, registration/OTP verification, password reset, `/auth/me`, session refresh, logout, and session management to the SBMS routes. Keep access tokens in Redux memory only, send `X-Device-ID` and `X-Client-Platform` (`web` or `admin`), and use credentialed requests so the HttpOnly refresh cookie is sent. Admin must gate on the API's `administrator` role/permissions, not Supabase profile metadata.
-2. **Mobile:** replace the Supabase auth provider with an API-backed Riverpod session; use secure storage for both tokens and a stable device ID; send device/platform headers; map the `{data}` / `{error}` envelopes; and support `204` logout responses. Before using the shared `ApiClient` for credentials or OTPs, redact request/response bodies from its debug logs.
-3. **Federated sign-in:** Google and Apple sign-in currently depend on Supabase, and the SBMS auth contract has no federation endpoints. Keep those buttons/flows until API federation is implemented; do not silently route them through password login or remove them as part of the password-auth migration.
-4. **Landing:** keep unauthenticated and public. Update only public API/content links if the landing site's catalog/config source changes; do not add a session client without a concrete account feature.
-5. **Retirement:** remove Supabase auth initialization and auth-only token persistence per app after the replacement is deployed and the sign-in, registration, recovery, refresh, logout, and role-gating flows are verified. This is separate from removing Supabase-backed product/content services.
+- **Web and admin:** access token in memory, refresh token in the HttpOnly
+  `sbms_refresh` cookie, `X-Device-ID` and `X-Client-Platform` (`web` or
+  `admin`) on session routes, and role/permission gating from the API response.
+- **Mobile:** both tokens in `flutter_secure_storage`, a stable device ID, the
+  same headers with `android` or `ios`, envelope mapping and `204` logout
+  handling.
+- **Landing:** unauthenticated; it reads public endpoints only.
+- **Federated sign-in:** not offered. The contract has no federation endpoints,
+  and no client shows Google or Apple sign-in.
+- **Retirement:** Supabase auth initialization, `@supabase` dependencies,
+  `VITE_SUPABASE_*` variables and Supabase-backed service modules are deleted
+  from every client.
 
 ---
 
