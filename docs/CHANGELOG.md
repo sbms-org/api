@@ -3,6 +3,20 @@
 All Phase 1 design documents and Phase 2+ application changes for the ServiceBook Management System backend.
 Application changes are tracked through the `[SBMS][Phase N][step]` commit convention in the repository history.
 
+## 2026-12-06 — Support activity scope
+
+- `GET /admin/activity-events` is now scoped server-side: administrators see all
+  events; support agents see only `issue`, `moderation` and `report` entities.
+  An explicit `entity_type` outside that set returns `403 FORBIDDEN`.
+- Issue updates/resolutions, report updates and risk-flag reviews now write
+  `activity_events` rows, so the support-scoped view reflects the work they do.
+- Client rebuild completed: `web/` and `admin/` React apps and `mobile/` Flutter
+  app now use `/api/v1` only; Supabase, Prisma, Chapa and pharmacy modules are
+  removed.
+- `guide-docs/` and `technical/` rewritten for revision 2; the legacy
+  customer/seller, seller-web, admin-web and Supabase documentation trees are
+  deleted.
+
 ## 2026-12-04 — Revision 2 alignment (Requirement Analysis and Design Report-1.pdf)
 
 - Replaced the requirement baseline with the revised 88-page report: 4 actors, 18 permissions, 42 grants, 72 defined FREQ rows, 24 business rules, 21 NFRs and 19 screens. Archived the revision-1 extract and matrix as `*-V1.md`.
