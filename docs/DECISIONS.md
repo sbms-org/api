@@ -1,7 +1,7 @@
 # SBMS Architecture Decisions
 
-> **Status:** Phase 1 decision log.
-> These records resolve the conflicts carried by `OQ-01`, `OQ-02`, `OQ-03`, and `CQ-01`. Requirements remain as extracted in `SBMS-REQUIREMENTS-EXTRACT.md`; only the **technology choices** are decided here.
+> **Status:** Phase 1 decision log, updated for revision 2.
+> ADR-001…007 resolve the technology conflicts (`OQ-01`, `OQ-02`, `OQ-03`, `CQ-01`); ADR-008…010 record the revision-2 scope and authorization decisions. Requirements remain as extracted in `SBMS-REQUIREMENTS-EXTRACT.md`.
 
 | ADR | Decision | Date | Status |
 |---|---|---|---|
@@ -12,6 +12,9 @@
 | ADR-005 | Money is stored and computed as integer minor units (ETB cents) | 2026-12-01 | Accepted |
 | ADR-006 | SBMS uses a fresh MySQL schema; no legacy table reuse and no automatic data migration | 2026-12-01 | Accepted |
 | ADR-007 | Versioned TypeORM migrations are the only schema authority; `synchronize` is always false | 2026-12-01 | Accepted |
+| ADR-008 | Revision 2 supersedes the seven-role model with four roles, 18 permissions and 42 grants | 2026-12-07 | Accepted |
+| ADR-009 | Payment settlement, fees, invoicing and payouts are out of scope in revision 2 | 2026-12-07 | Accepted |
+| ADR-010 | `CQ-02`, `CQ-03`, `CQ-08`, `OQ-05`, `OQ-06`, `OQ-44` resolved as recorded below | 2026-12-07 | Accepted |
 
 ---
 
@@ -72,8 +75,8 @@
 **Decision.**
 
 - Tables: `roles`, `permissions`, `role_permissions`, `user_roles`.
-- Canonical roles: `client`, `provider`, `company_owner`, `company_staff`, `broker`, `support_agent`, `administrator` (`OQ-01`).
-- Permissions are the 19 function rows of PDF Table 3.31, with scope (`own`, `team`, `assigned`, `any`, `limited`) expressed as permission attributes or companion rows, not as new roles.
+- Canonical roles: `client`, `provider`, `support_agent`, `administrator` (revision 2; see ADR-008). The revision-1 set (`company_owner`, `company_staff`, `broker`) is retired.
+- Permissions are the 18 function rows of PDF Table 3.31, with scope (`own`, `team`, `assigned`, `any`, `limited`) expressed as permission attributes or companion rows, not as new roles.
 - Multi-role is supported. Authorization reads the join tables; no code branches on a single enum.
 - Ownership checks are implemented in a shared policy layer and applied per object, not only per route.
 
@@ -193,3 +196,22 @@
 - Reporting must not present platform revenue, commission or payout figures as if they were settled by SBMS.
 
 **Consequences.** Clients must not call payment endpoints in revision 2. The admin console must not expose fee or payout screens as active features. When a later release reintroduces payments, it needs a new ADR, a PDF change and a migration.
+
+---
+
+## ADR-010 — Contract and authorization interpretations
+
+**Context.** Six ambiguities affect authorization semantics and HTTP behaviour: `CQ-02`, `CQ-03`, `CQ-08`, `OQ-05`, `OQ-06` and `OQ-44`. They were carried as open questions while revision 2 was implemented.
+
+**Decision.**
+
+| ID | Resolution |
+|---|---|
+| `CQ-02` | Payouts, settlement, fees and invoicing are out of scope (ADR-009). The payout routes stay inside the default-off `SBMS_PAYMENTS_ENABLED` router and are not part of the active contract, so they need no RBAC row. |
+| `CQ-03` | `POST /job-posts` is open to any authenticated user. FREQ-60's "company provider" clause is retired with companies; the object policy restricts edit/close to the poster. |
+| `CQ-08` | The administrator console uses `configure_platform` (any). Support keeps `limited` scope on `verify_providers`, `view_platform_reports` and `view_activity_log`; verification decisions, exports and configuration are administrator-only. |
+| `OQ-05` | "Limited" support scope is a static read-only allow-list: aggregate/redacted reports, read-only verification queue, and activity events filtered to `issue`, `moderation` and `report`. It is code, not a data table, so it cannot be widened by editing rows. |
+| `OQ-06` | Only `consent_records.client_id` may decide or withdraw consent. The provider row keeps the Table 3.31 grant so the count stays at 42, but the object policy returns `403 FORBIDDEN` for a provider or administrator who is not the booking's client. |
+| `OQ-44` | Administrator "Any" covers profiles, services and comments but never consent decisions, impersonation or append-only history. Admin consent decisions return `403 FORBIDDEN`. |
+
+**Consequences.** `ROLES-MATRIX.md` §4.1 and §5 and `API-CONTRACT.md` §17 and §19 restate these resolutions. The provider consent grant is intentionally present but non-widening; removing it would break the 42-grant contract without adding security, because the service already checks the client party.
