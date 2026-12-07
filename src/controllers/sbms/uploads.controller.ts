@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import * as UploadsService from '../../services/sbms/uploads.service';
 import { BookingViewer } from '../../services/sbms/bookings.service';
 import { SbmsApiResponse } from '../../utils/SbmsApiResponse';
+import { sbmsError } from '../../utils/sbms-errors';
 
 function viewer(req: Request): BookingViewer {
   const user = req.sbmsUser!;
@@ -9,6 +10,20 @@ function viewer(req: Request): BookingViewer {
 }
 
 const UploadsController = {
+  async direct(req: Request, res: Response, next: NextFunction) {
+    try {
+      if (!req.file) {
+        throw sbmsError('file is required', 400, 'VALIDATION_FAILED');
+      }
+      return SbmsApiResponse.success(req, res, await UploadsService.createDirectUpload(viewer(req), {
+        buffer: req.file.buffer,
+        filename: req.file.originalname,
+        mimeType: req.file.mimetype,
+        purpose: String(req.body.purpose),
+      }), 201);
+    } catch (err) { return next(err); }
+  },
+
   async create(req: Request, res: Response, next: NextFunction) {
     try {
       return SbmsApiResponse.success(req, res, await UploadsService.createUpload(viewer(req), {
