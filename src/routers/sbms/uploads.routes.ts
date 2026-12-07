@@ -1,12 +1,38 @@
-import { Router } from 'express';
+import { Router, Request, Response, NextFunction } from 'express';
 import { body } from 'express-validator';
+import multer from 'multer';
 import { sbmsAuth } from '../../middlewares/sbms-auth';
 import { sbmsValidate } from '../../middlewares/sbms-validate';
 import { sbmsErrorHandler } from '../../middlewares/sbms-error-handler';
+import { sbmsError } from '../../utils/sbms-errors';
 import UploadsController from '../../controllers/sbms/uploads.controller';
 
 const router: Router = Router();
 
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 50 * 1024 * 1024, files: 1 },
+});
+
+function singleFile(req: Request, res: Response, next: NextFunction): void {
+  upload.single('file')(req, res, (err: unknown) => {
+    if (!err) return next();
+    if ((err as { code?: string }).code === 'LIMIT_FILE_SIZE') {
+      return next(sbmsError('File must be 50 MB or smaller', 400, 'VALIDATION_FAILED'));
+    }
+    return next(sbmsError('Invalid multipart upload', 400, 'VALIDATION_FAILED'));
+  });
+}
+
+router.post(
+  '/uploads/direct',
+  sbmsAuth,
+  singleFile,
+  sbmsValidate([
+    body('purpose').isIn(['work_post', 'verification', 'service', 'message', 'evidence']),
+  ]),
+  UploadsController.direct,
+);
 router.post(
   '/uploads',
   sbmsAuth,

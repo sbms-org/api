@@ -3,28 +3,26 @@
  *
  * Upload session lifecycle and file metadata (FR 12, 39, 57, 85).
  *
- * The API records the session and validates ownership. Object storage and
- * transcoding are deployment concerns; `storage_key` and `public_url` are
- * populated by the storage adapter, so this service never handles bytes.
+ * The API records the session and validates ownership. Bytes are handed to
+ * `storage.service` (Cloudinary in deployment), which returns the stable
+ * `storage_key` and `public_url` stored on the session.
  */
 
 import { v4 as uuidv4 } from 'uuid';
 import { dataSource } from '../../configurations/db.config';
 import { sbmsError } from '../../utils/sbms-errors';
 import { BookingViewer } from './bookings.service';
+import { destroyObject, uploadBuffer } from './storage.service';
 
 const PURPOSES = new Set(['work_post', 'verification', 'service', 'message', 'evidence']);
 const MIME_ALLOWED = /^(image\/(jpeg|png|webp|gif)|video\/(mp4|webm|quicktime)|application\/pdf)$/;
 
-export async function createUpload(
-  viewer: BookingViewer,
-  input: {
-    filename: string;
-    mimeType: string;
-    sizeBytes: number;
-    purpose: string;
-  },
-): Promise<unknown> {
+function validateUpload(input: {
+  filename: string;
+  mimeType: string;
+  sizeBytes: number;
+  purpose: string;
+}): void {
   if (!input.filename || !input.mimeType || !Number.isInteger(input.sizeBytes)) {
     throw sbmsError('filename, mime_type and size_bytes are required', 400, 'VALIDATION_FAILED');
   }
@@ -37,6 +35,18 @@ export async function createUpload(
   if (input.sizeBytes <= 0 || input.sizeBytes > 50 * 1024 * 1024) {
     throw sbmsError('File must be between 1 byte and 50 MB', 400, 'VALIDATION_FAILED');
   }
+}
+
+export async function createUpload(
+  viewer: BookingViewer,
+  input: {
+    filename: string;
+    mimeType: string;
+    sizeBytes: number;
+    purpose: string;
+  },
+): Promise<unknown> {
+  validateUpload(input);
 
   const id = uuidv4();
   await dataSource.query(
@@ -44,6 +54,53 @@ export async function createUpload(
        (id, user_id, filename, mime_type, size_bytes, status, expires_at)
      VALUES (?, ?, ?, ?, ?, 'pending', DATE_ADD(NOW(3), INTERVAL 24 HOUR))`,
     [id, viewer.id, input.filename, input.mimeType, input.sizeBytes],
+  );
+  return getUpload(id, viewer);
+}
+
+/**
+ * Upload bytes directly to object storage and record a ready file.
+ *
+ * This is the path clients use for work-post media, verification documents and
+ * service images: one multipart request, Cloudinary stores the object, and the
+ * returned `public_url` is attached to the domain record.
+ */
+export async function createDirectUpload(
+  viewer: BookingViewer,
+  input: {
+    buffer: Buffer;
+    filename: string;
+    mimeType: string;
+    purpose: string;
+  },
+): Promise<unknown> {
+  validateUpload({
+    filename: input.filename,
+    mimeType: input.mimeType,
+    sizeBytes: input.buffer.length,
+    purpose: input.purpose,
+  });
+
+  const stored = await uploadBuffer(
+    input.buffer,
+    `sbms/${input.purpose}/${viewer.id}`,
+    input.filename,
+  );
+
+  const id = uuidv4();
+  await dataSource.query(
+    `INSERT INTO upload_sessions
+       (id, user_id, filename, mime_type, size_bytes, status, storage_key, public_url, expires_at)
+     VALUES (?, ?, ?, ?, ?, 'ready', ?, ?, DATE_ADD(NOW(3), INTERVAL 24 HOUR))`,
+    [
+      id,
+      viewer.id,
+      input.filename,
+      input.mimeType,
+      stored.bytes,
+      stored.publicId,
+      stored.url,
+    ],
   );
   return getUpload(id, viewer);
 }
@@ -113,6 +170,9 @@ export async function abortUpload(uploadId: string, viewer: BookingViewer): Prom
   const upload = await loadUpload(uploadId, viewer);
   if (upload.status === 'ready') {
     throw sbmsError('A completed upload cannot be aborted', 409, 'STATE_CONFLICT');
+  }
+  if (upload.storage_key) {
+    await destroyObject(upload.storage_key, upload.mime_type?.startsWith('video/') ? 'video' : 'image');
   }
   await dataSource.query(
     `UPDATE upload_sessions SET status = 'failed' WHERE id = ?`,

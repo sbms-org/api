@@ -794,6 +794,37 @@ Response `201`:
 5. `POST /files/:fileId/signed-url` returns `{ "url": "...", "expires_at": "..." }` after an authorization check. URLs live for **5 minutes** for private documents and **60 minutes** for published post media.
 6. `DELETE /uploads/:uploadId` aborts an incomplete session.
 
+### 9.1a Direct single-shot upload
+
+Small files (≤ 50 MB) use one multipart request instead of the resumable session:
+
+```
+POST /uploads/direct
+Content-Type: multipart/form-data
+
+file=<binary>
+purpose=work_post|verification|service|message|evidence
+```
+
+The API validates MIME type and size, stores the bytes in object storage (Cloudinary in deployment), and records a `ready` row in `upload_sessions`. Response `201`:
+
+```json
+{
+  "data": {
+    "id": "018f4cC0-...",
+    "filename": "before.jpg",
+    "mime_type": "image/jpeg",
+    "size_bytes": 1843200,
+    "status": "ready",
+    "public_url": "https://res.cloudinary.com/<cloud>/image/upload/v…/sbms/work_post/<user>/before.jpg",
+    "expires_at": "2026-12-02T10:00:00.000Z",
+    "created_at": "2026-12-01T10:00:00.000Z"
+  }
+}
+```
+
+Pass the returned `public_url` to `POST /work-posts/:postId/media`, `POST /services/:serviceId/media` or the verification submission. `DELETE /uploads/:uploadId` before completion removes any stored object.
+
 ### 9.2 Validation
 
 | Purpose | Allowed MIME | Limits |
@@ -1212,6 +1243,7 @@ Rows in §10.1, §10.7 and §10.8 that describe companies, broker or payment ope
 | Methods and path | Permission (scope) | FRs | Notes |
 |---|---|---|---|
 | `POST /uploads` | auth | 12, 39, 57, 85 | Initiate resumable upload; validates purpose/MIME/size. |
+| `POST /uploads/direct` | auth | 12, 39, 57, 85 | Single-shot multipart upload; stores bytes and returns a ready file with `public_url`. |
 | `PUT /uploads/:uploadId/parts/:partNumber` | auth (owner) | 39, 85 | Raw chunk; idempotent per part. |
 | `POST /uploads/:uploadId/complete` | auth (owner) | 39, 85 | Verifies size/checksum; enqueues processing; requires `Idempotency-Key`. |
 | `GET /uploads/:uploadId` | auth (owner) | 39, 85 | Resume state. |
