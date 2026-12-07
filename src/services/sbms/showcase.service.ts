@@ -655,8 +655,10 @@ async function appendConsentDecision(
   );
   if (!rows.length) throw sbmsError('Consent not found', 404, 'CONSENT_NOT_FOUND');
   const consent = rows[0];
+  // OQ-06/OQ-44: the grant exists on client and provider rows, but only the
+  // booking's client party may decide. A provider or administrator gets 403.
   if (consent.client_id !== viewer.id) {
-    throw sbmsError('Consent not found', 404, 'CONSENT_NOT_FOUND');
+    throw sbmsError('Only the client of this booking may decide consent', 403, 'FORBIDDEN');
   }
   const latest = await latestConsent(dataSource, consent.post_id);
   if (!latest || latest.id !== consentId) {
@@ -714,8 +716,9 @@ export async function withdrawConsent(
     'SELECT id, post_id, client_id, booking_id FROM consent_records WHERE id = ? LIMIT 1',
     [consentId],
   );
-  if (!rows.length || rows[0].client_id !== viewer.id) {
-    throw sbmsError('Consent not found', 404, 'CONSENT_NOT_FOUND');
+  if (!rows.length) throw sbmsError('Consent not found', 404, 'CONSENT_NOT_FOUND');
+  if (rows[0].client_id !== viewer.id) {
+    throw sbmsError('Only the client of this booking may withdraw consent', 403, 'FORBIDDEN');
   }
   const consent = rows[0];
 

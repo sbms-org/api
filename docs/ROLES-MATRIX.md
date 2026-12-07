@@ -28,7 +28,7 @@
 | # | Role code | PDF actor | How granted | Scope | Core capabilities | Not allowed |
 |---|---|---|---|---|---|---|
 | 1 | `client` | Client | Self-registration, OTP verified | Own records | Search, book, check in/out, consent decisions, engage, issues/reports, own reports | Confirm/decline, create posts, request consent, moderate, platform reports, configure |
-| 2 | `provider` | Individual provider | Self-registration plus verified profile; age ≥ 18 | Own provider records and own bookings | Profile, services, availability, confirm/decline, check in/out, work posts, consent requests, consent decisions on own bookings, own reports | Platform reports, moderation, configuration |
+| 2 | `provider` | Individual provider | Self-registration plus verified profile; age ≥ 18 | Own provider records and own bookings | Profile, services, availability, confirm/decline, check in/out, work posts, consent requests, own reports. The consent-decision grant applies only when the account is the booking's client party (`OQ-06`). | Platform reports, moderation, configuration |
 | 3 | `support_agent` | Support agent | Administrator invitation only | Platform queues, limited read-only | Issues, incident reports, moderation, hide comments, limited verification/reports/activity log | Booking, check-in, posts, consent, platform configuration |
 | 4 | `administrator` | Administrator | Seeded bootstrap account; later grants by an existing administrator | Platform | Verification, moderation, categories, settings, feature flags, localization, platform reports, activity log, user management | Booking, confirm/decline, check-in, posts, consent decisions, impersonation |
 
@@ -109,17 +109,27 @@ Legend: `any` = all records; `own` = records the actor owns or is a party to; `l
 
 Grant count: client 8 + provider 12 + support 10 + administrator 12 = **42**.
 
+> **Consent decision (`OQ-06`).** Table 3.31 grants row 8 to both client and provider, which is why the provider row keeps the grant and the total stays at 42. The object policy in §6 narrows it: only `consent_records.client_id` may decide or withdraw. A provider calling `/consents/:id/decide` on a booking where they are the provider gets `403 FORBIDDEN`; an administrator gets the same. The grant never widens the object check.
+
+### 4.1 Contract-level decisions
+
+| ID | Resolution |
+|---|---|
+| `CQ-02` | Payouts, settlement, fees and invoicing are out of scope in revision 2. The payout routes remain only inside the default-off `SBMS_PAYMENTS_ENABLED` router; they are not part of the active contract and need no RBAC row. |
+| `CQ-03` | `POST /job-posts` is open to any authenticated user. The "company provider" clause in FREQ-60 is retired with companies; the object policy still restricts edit/close to the poster. |
+| `CQ-08` | The administrator console is authorized by `configure_platform` (any) because the PDF has no separate user-management row. Support's limited verification, report and activity access stays read-only under `verify_providers`, `view_platform_reports` and `view_activity_log`. |
+
 ---
 
 ## 5. Limited Scope for Support Agents
 
 | Permission | Allowed | Not allowed |
 |---|---|---|
-| `view_platform_reports` | Aggregated totals, queue counts, SLA/aging, redacted exports | Raw personal data, provider earnings, configuration |
-| `verify_providers` | Read the verification queue and documents; recommend approve/reject | Final grant of verification levels or badges |
+| `view_platform_reports` | Aggregated totals, queue counts, SLA/aging, redacted views | Raw personal data, provider earnings, exports, configuration |
+| `verify_providers` | Read the verification queue and documents | Final approve/reject, level grant, badges |
 | `view_activity_log` | Events for issues, moderation and reports they handle | Login, role-change, configuration or platform-wide audit |
 
-The administrator retains the final decision for verification, configuration and full audit access.
+The administrator retains the final decision for verification, configuration and full audit access. Export (`POST /reports/insights/export`), verification approval/rejection and badge changes are administrator-only routes.
 
 ---
 

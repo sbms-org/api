@@ -1906,7 +1906,7 @@ The property-management routes are frozen behind `LEGACY_PM_ENABLED=false` (ADR-
 | OQ-18 | Feed weights are server-side configuration; clients may not send weights. `sort=-score` is the only ranking input. |
 | OQ-19 | The verified-job badge is computed at publish time; `GET /work-posts/:id` returns `badges` so the client never infers qualification. |
 | OQ-20 | Remote services set `is_remote=true`; for a remote booking, `mode` and `location` are `null`, `travel_fee_minor=0`, GPS endpoints return `422 UNPROCESSABLE_STATE`, and completion requires evidence media. No fourth mode exists. |
-| OQ-23 | Payout statuses are `requested/approved/rejected/paid`; only an administrator may approve. The provider's request is authorized by `view_own_reports` (own) because the matrix has no payout row — recorded as `CQ-02` in §19. |
+| OQ-23 | Payout statuses are `requested/approved/rejected/paid`; only an administrator may approve. Payouts are out of scope in revision 2: the routes exist only behind the default-off `SBMS_PAYMENTS_ENABLED` flag and are not part of this contract (`CQ-02`). |
 | OQ-37 | `GET /admin/activity-events` never supports update/delete; support sees only issue/moderation/report events; login, role and configuration audit stay administrator-only. |
 | OQ-38 | Quiet hours are `{start,end,timezone}`; OTP, SOS and safety notifications bypass them regardless of preferences. |
 | OQ-41 | Report and heat-map responses use neighbourhood/grid identifiers, never coordinates or addresses. |
@@ -1920,13 +1920,13 @@ Additional contract-only decisions (no PDF row exists; conservative and reversib
 | ID | Decision |
 |---|---|
 | `CQ-01` | Legacy property-management routes are not part of this contract; when disabled they return `410 LEGACY_ENDPOINT_DISABLED` (ADR-004). |
-| `CQ-02` | `POST /payouts` and `GET /me/earnings` reuse `view_own_reports` (own) because the PDF matrix has no payout permission row. Confirmed in `ROLES-MATRIX.md` §12; payout approval uses `configure_platform` (admin). No `finance` role. |
-| `CQ-03` | `POST /job-posts` is open to any authenticated user because FREQ-60 grants gig posting to clients and company providers and the matrix has no gig row. Object policy restricts edit/close to the poster. |
+| `CQ-02` | Payouts, settlement, fees and invoicing are out of scope in revision 2. `POST /payouts`, `GET /me/earnings` and the admin payout decisions exist only inside the default-off `SBMS_PAYMENTS_ENABLED` router; they are not part of the active contract and need no RBAC row. No `finance` role exists. |
+| `CQ-03` | `POST /job-posts` is open to any authenticated user because FREQ-60 grants gig posting to clients and company providers and the matrix has no gig row. Companies are retired, so the client clause is the active one. Object policy restricts edit/close to the poster. |
 | `CQ-04` | `POST /bookings/:id/payments` is authorized by `book_service` (client) or `check_in_check_out` (provider/staff) because the matrix has no "record payment" row. The provider cannot record a payment for a booking they are not assigned to. |
 | `CQ-05` | Anonymous callers may read published provider profiles, services, categories, work posts, meeting places, KB articles and public config, matching matrix row 1 ("Yes" for all roles). No anonymous write exists. |
 | `CQ-06` | A user may hold several roles. `POST /auth/role` switches the active role used for UI and audit; the active role never narrows the account's effective grants. A role the user does not hold returns `403 FORBIDDEN`. |
 | `CQ-07` | `Idempotency-Key` is mandatory on the six writes listed in §6.1; a missing key on those routes returns `400 MALFORMED_REQUEST` with `details.required_header`. |
-| `CQ-08` | The administrator console (users, categories, settings, templates, localization, fee rules, payouts) is authorized by matrix row 18 (`configure_platform`, any) because the PDF has no separate user-management row. Support's limited verification/moderation access remains row 17/11/14. |
+| `CQ-08` | The administrator console (users, categories, settings, templates, localization) is authorized by matrix row 18 (`configure_platform`, any) because the PDF has no separate user-management row. Support's limited verification/moderation/report/activity access remains row 16/11/15/18 with `limited` scope; verification decisions, exports and configuration are administrator-only. |
 | `CQ-09` | Reviews, surveys, conversations, device registration and company membership acceptance have no explicit matrix row; they require an authenticated party and apply the object policy. They never grant a domain action beyond what the caller's roles already allow. |
 
 ---
