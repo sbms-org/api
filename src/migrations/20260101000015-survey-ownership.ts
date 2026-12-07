@@ -18,13 +18,25 @@ export class SurveyOwnership20260101000015 implements MigrationInterface {
   public name = 'SurveyOwnership20260101000015';
 
   public async up(queryRunner: QueryRunner): Promise<void> {
+    // TiDB does not resolve a column added earlier in the same ALTER when a
+    // later clause references it via AFTER, so add the columns separately.
+    await queryRunner.query(
+      `ALTER TABLE \`surveys\`
+         ADD COLUMN \`created_by\` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NULL AFTER \`id\``,
+    );
+    await queryRunner.query(
+      'ALTER TABLE `surveys` ADD COLUMN `title` VARCHAR(150) NULL AFTER `created_by`',
+    );
+    await queryRunner.query(
+      `ALTER TABLE \`surveys\`
+         ADD COLUMN \`updated_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
+           ON UPDATE CURRENT_TIMESTAMP(3) AFTER \`created_at\``,
+    );
+    await queryRunner.query(
+      'ALTER TABLE `surveys` ADD KEY `idx_surveys_creator` (`created_by`, `created_at`)',
+    );
     await queryRunner.query(`
       ALTER TABLE \`surveys\`
-        ADD COLUMN \`created_by\` CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NULL AFTER \`id\`,
-        ADD COLUMN \`title\` VARCHAR(150) NULL AFTER \`created_by\`,
-        ADD COLUMN \`updated_at\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
-          ON UPDATE CURRENT_TIMESTAMP(3) AFTER \`created_at\`,
-        ADD KEY \`idx_surveys_creator\` (\`created_by\`, \`created_at\`),
         ADD CONSTRAINT \`fk_survey_creator\`
           FOREIGN KEY (\`created_by\`) REFERENCES \`users\`(\`id\`) ON DELETE SET NULL
     `);
