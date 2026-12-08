@@ -383,6 +383,12 @@ export async function decideVerification(
       `UPDATE users SET verification_level = GREATEST(verification_level, ?) WHERE id = ?`,
       [input.levelGranted ?? verification.level_requested, verification.user_id],
     );
+    // A verified provider becomes discoverable. The profile stays private
+    // until the first level is granted (FR-11, BR-18).
+    await dataSource.query(
+      'UPDATE provider_profiles SET is_public = 1, updated_at = NOW(3) WHERE user_id = ?',
+      [verification.user_id],
+    );
   }
   return getVerification(verificationId);
 }

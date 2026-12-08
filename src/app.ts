@@ -19,15 +19,14 @@ import * as Routes from './routers';
 class App {
   public express: Application = express();
 
-  constructor() {
-    this.init();
-  }
+  /** Resolves once the initial database connection attempt has finished. */
+  public readonly ready: Promise<void>;
 
-  private async init() {
+  constructor() {
     this.setPreMiddleware();
     this.mountRoutes();
     this.setPostMiddleware();
-    await this.initDatabase();
+    this.ready = this.initDatabase();
   }
 
   private setPreMiddleware(): void {
@@ -111,9 +110,10 @@ class App {
       res.status(200).json(sbmsOpenApiDocument);
     });
 
-    this.express.use(`${config.app.apiBase}/auth`, Routes.AuthRouter);
+    this.express.use(`${config.app.apiBase}/auth`, Routes.SbmsAuthRouter);
 
     // SBMS domain routers (ADR-002: /api/v1 is the only client data boundary)
+    this.express.use(config.app.apiBase, Routes.SbmsConfigRouter);
     this.express.use(config.app.apiBase, Routes.SbmsPlacesRouter);
     this.express.use(config.app.apiBase, Routes.SbmsCatalogRouter);
     this.express.use(config.app.apiBase, Routes.SbmsProvidersRouter);
@@ -140,21 +140,24 @@ class App {
     }
 
     // Legacy property-management routes are frozen behind LEGACY_PM_ENABLED
-    // (ADR-004). They are never mounted on an SBMS deployment by default.
+    // (ADR-004). They are never mounted on an SBMS deployment by default, and
+    // the modules are not even required unless the flag is on.
     if (config.legacy.pmEnabled) {
-      this.express.use(`${config.app.apiBase}/buildings`, Routes.BuildingRouter);
-      this.express.use(`${config.app.apiBase}/units`, Routes.UnitRouter);
-      this.express.use(`${config.app.apiBase}/tenants`, Routes.TenantRouter);
-      this.express.use(`${config.app.apiBase}/owner`, Routes.OwnerRouter);
-      this.express.use(`${config.app.apiBase}/owner-payment-methods`, Routes.OwnerPaymentMethodRouter);
-      this.express.use(`${config.app.apiBase}/tenant`, Routes.TenantAppRouter);
-      this.express.use(`${config.app.apiBase}/admin`, Routes.AdminRouter);
-      this.express.use(`${config.app.apiBase}/pm`, Routes.PmRouter);
-      this.express.use(`${config.app.apiBase}/files`, Routes.FileRouter);
-      this.express.use(`${config.app.apiBase}/jobs`, Routes.JobsRouter);
-      this.express.use(`${config.app.apiBase}/notification-preferences`, Routes.NotificationPreferencesRouter);
-      this.express.use(`${config.app.apiBase}/user`, Routes.UserProfileRouter);
-      this.express.use(`${config.app.apiBase}/test`, Routes.TestNotificationsRouter);
+      const legacy = Routes.loadLegacyRouters();
+      this.express.use(`${config.app.apiBase}/auth`, legacy.AuthRouter);
+      this.express.use(`${config.app.apiBase}/buildings`, legacy.BuildingRouter);
+      this.express.use(`${config.app.apiBase}/units`, legacy.UnitRouter);
+      this.express.use(`${config.app.apiBase}/tenants`, legacy.TenantRouter);
+      this.express.use(`${config.app.apiBase}/owner`, legacy.OwnerRouter);
+      this.express.use(`${config.app.apiBase}/owner-payment-methods`, legacy.OwnerPaymentMethodRouter);
+      this.express.use(`${config.app.apiBase}/tenant`, legacy.TenantAppRouter);
+      this.express.use(`${config.app.apiBase}/admin`, legacy.AdminRouter);
+      this.express.use(`${config.app.apiBase}/pm`, legacy.PmRouter);
+      this.express.use(`${config.app.apiBase}/files`, legacy.FileRouter);
+      this.express.use(`${config.app.apiBase}/jobs`, legacy.JobsRouter);
+      this.express.use(`${config.app.apiBase}/notification-preferences`, legacy.NotificationPreferencesRouter);
+      this.express.use(`${config.app.apiBase}/user`, legacy.UserProfileRouter);
+      this.express.use(`${config.app.apiBase}/test`, legacy.TestNotificationsRouter);
     }
 
     // Handle 404
@@ -183,4 +186,13 @@ class App {
   }
 }
 
-export default new App().express;
+const app = new App();
+
+/**
+ * Await this before `listen()` so the API does not accept requests while the
+ * TypeORM connection is still being established (which previously surfaced as
+ * spurious `Connection is not established` 500s during startup).
+ */
+export const appReady: Promise<void> = app.ready;
+
+export default app.express;

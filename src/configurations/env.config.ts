@@ -179,6 +179,24 @@ function buildConfig() {
       dir: str('UPLOADS_DIR', './uploads'),
     },
 
+    maps: {
+      /**
+       * MapTiler is the tile/style provider for web (Leaflet) and mobile
+       * (flutter_map). The key is served to clients through
+       * `GET /api/v1/config/maps`; restrict it by HTTP referrer/domain in the
+       * MapTiler dashboard because a public map key is visible to clients.
+       */
+      maptilerApiKey: str('MAPTILER_API_KEY', ''),
+      maptilerStyleUrl: str(
+        'MAPTILER_STYLE_URL',
+        'https://api.maptiler.com/maps/streets-v2/style.json',
+      ),
+      maptilerTilesUrl: str(
+        'MAPTILER_TILES_URL',
+        'https://api.maptiler.com/maps/streets-v2/{z}/{x}/{y}.png',
+      ),
+    },
+
     smtp: {
       host: str('SMTP_HOST', ''),
       port: num('SMTP_PORT', 587),

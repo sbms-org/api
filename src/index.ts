@@ -1,22 +1,48 @@
-import app from './app';
+import app, { appReady } from './app';
 import logger from './configurations/logger';
+import { config } from './configurations/env.config';
 import { dataSource } from './configurations/db.config';
+import { Server } from 'http';
 
 const port = Number(process.env.PORT) || 4242;
 
-const server = app.listen(port, '0.0.0.0', () => {
-  logger.info(`Server (PID ${process.pid}) is running on port ${port}`);
+let server: Server;
 
-  // Start payment scheduler
-  import('./jobs/payment.scheduler').then(({ PaymentScheduler }) => {
-    const scheduler = new PaymentScheduler();
-    scheduler.start();
-    logger.info('Payment Scheduler started');
+const start = async (): Promise<void> => {
+  // Wait for the initial database connection attempt before accepting traffic.
+  await appReady;
+
+  server = app.listen(port, '0.0.0.0', () => {
+    logger.info(`Server (PID ${process.pid}) is running on port ${port}`);
+
+    // The payment scheduler belongs to the frozen legacy property-management
+    // surface. SBMS revision 2 has no in-app payments (ADR-009).
+    if (config.legacy.pmEnabled) {
+      import('./jobs/payment.scheduler')
+        .then(({ PaymentScheduler }) => {
+          const scheduler = new PaymentScheduler();
+          scheduler.start();
+          logger.info('Payment Scheduler started');
+        })
+        .catch((error) => {
+          logger.error('Payment Scheduler failed to start', error);
+        });
+    }
   });
+};
+
+start().catch((error) => {
+  logger.error('Failed to start server', error);
+  process.exit(1);
 });
 
 const gracefulShutdown = async (signal: string) => {
   logger.info(`${signal} signal received. Shutting down gracefully...`);
+
+  if (!server) {
+    logger.error('Server was not listening; exiting.');
+    process.exit(1);
+  }
 
   server.close(async () => {
     logger.info('Server closed.');

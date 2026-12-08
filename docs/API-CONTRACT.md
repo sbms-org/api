@@ -1244,6 +1244,7 @@ Rows in §10.1, §10.7 and §10.8 that describe companies, broker or payment ope
 |---|---|---|---|
 | `POST /uploads` | auth | 12, 39, 57, 85 | Initiate resumable upload; validates purpose/MIME/size. |
 | `POST /uploads/direct` | auth | 12, 39, 57, 85 | Single-shot multipart upload; stores bytes and returns a ready file with `public_url`. |
+| `GET /config/maps` | public | 17, 18, 32 | Public map configuration: MapTiler key, style URL and raster tile URL. The key must be referrer-restricted; secrets are never returned. |
 | `PUT /uploads/:uploadId/parts/:partNumber` | auth (owner) | 39, 85 | Raw chunk; idempotent per part. |
 | `POST /uploads/:uploadId/complete` | auth (owner) | 39, 85 | Verifies size/checksum; enqueues processing; requires `Idempotency-Key`. |
 | `GET /uploads/:uploadId` | auth (owner) | 39, 85 | Resume state. |
