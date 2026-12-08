@@ -1,4 +1,3 @@
-import 'dotenv/config'; // Import and configure dotenv
 import express, { Application } from 'express';
 // import helmet from 'helmet';
 import cors from 'cors';

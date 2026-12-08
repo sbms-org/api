@@ -2,7 +2,7 @@ import { v2 as cloudinary, UploadApiResponse } from 'cloudinary';
 import streamifier from 'streamifier';
 import logger from '../configurations/logger';
 import dotenv from 'dotenv';
-dotenv.config();
+dotenv.config({ quiet: true });
 
 // Configuration
 cloudinary.config({
