@@ -5,7 +5,7 @@
 > **Sources:** [`SBMS-REQUIREMENTS-EXTRACT.md`](./SBMS-REQUIREMENTS-EXTRACT.md), [`ROLES-MATRIX.md`](./ROLES-MATRIX.md), [`SCHEMA.md`](./SCHEMA.md), [`DECISIONS.md`](./DECISIONS.md), [`REVISION-2-DELTA.md`](./REVISION-2-DELTA.md).
 > **Nature of this document:** the human-readable contract of record. OpenAPI generation and route-parity validation remain outstanding.
 >
-> **Revision 2 scope:** exactly **4 roles** (client, provider, support_agent, administrator) and **18 permissions** with **42 grants**. Payment settlement, invoices, receipts, platform fees, commissions and payouts are **out of scope**; their routes are not mounted unless `SBMS_PAYMENTS_ENABLED=true`. Broker and company surfaces are retired and not mounted unless `SBMS_BROKER_ENABLED=true` / `SBMS_COMPANIES_ENABLED=true`. Hiring remains in scope and is served by the hiring router. Rows below that describe retired surfaces are retained for historical context and marked **[dormant]**. See [`REVISION-2-DELTA.md`](./REVISION-2-DELTA.md).
+> **Revision 2 scope:** exactly **4 roles** (client, provider, support_agent, administrator) and **18 permissions** with **42 grants**. Payment settlement, invoices, receipts, platform fees, commissions and payouts are **out of scope**; their routes are not mounted unless `SBMS_PAYMENTS_ENABLED=true`. Broker and company surfaces are retired and not mounted unless `SBMS_BROKER_ENABLED=true` / `SBMS_COMPANIES_ENABLED=true`. Hiring remains in scope and is served by the hiring router. The legacy property-management API has been removed (ADR-004). Rows below that describe retired surfaces are retained for historical context and marked **[dormant]**. See [`REVISION-2-DELTA.md`](./REVISION-2-DELTA.md).
 
 ---
 
@@ -232,7 +232,6 @@ Access token claims:
 | `403` | Matrix denies the action, account suspended, ownership policy denies a public action. |
 | `404` | Resource absent or caller not permitted to know it exists. |
 | `409` | State conflict, slot conflict, duplicate resource, idempotency mismatch. |
-| `410` | Superseded legacy endpoint. |
 | `412` | `If-Match`/version precondition failed. |
 | `413` | Payload too large. |
 | `415` | Unsupported media type. |
@@ -279,7 +278,6 @@ Access token claims:
 | `INTERNAL_ERROR` | 500 | Unexpected failure. |
 | `DEPENDENCY_FAILED` | 502 | Routing/SMS/email/push/gateway failure. |
 | `SERVICE_UNAVAILABLE` | 503 | Database or required subsystem unavailable. |
-| `LEGACY_ENDPOINT_DISABLED` | 410 | Superseded property endpoint. |
 
 ### 4.3 Validation details
 
@@ -877,7 +875,7 @@ Only the following groups are mounted by default:
 | **Payments, invoices, ledger, payouts** | `payments.routes.ts` | **Dormant** — out of scope; `SBMS_PAYMENTS_ENABLED=false` |
 | **Broker roster/requests/commissions** | `broker.routes.ts` | **Dormant** — actor retired; `SBMS_BROKER_ENABLED=false` |
 | **Companies/team** | `companies.routes.ts` | **Dormant** — actor retired; `SBMS_COMPANIES_ENABLED=false` |
-| Legacy property management | legacy routers | **Frozen** — `LEGACY_PM_ENABLED=false` |
+| Legacy property management | — | **Removed** — no routes, controllers, services or entities (ADR-004) |
 
 Rows in §10.1, §10.7 and §10.8 that describe companies, broker or payment operations are retained for historical context and are marked **[dormant]**. They are not part of the revision-2 contract and must not be implemented by clients.
 
@@ -1885,7 +1883,7 @@ against the SBMS API.
 
 ### 16.4 Legacy property API
 
-The property-management routes are frozen behind `LEGACY_PM_ENABLED=false` (ADR-004). When disabled they are not mounted; when the cutover is complete they return `410 LEGACY_ENDPOINT_DISABLED` for one release before removal. They are never added to the SBMS OpenAPI document.
+The property-management API has been removed (ADR-004). No legacy router is mounted and no `LEGACY_PM_ENABLED` flag exists; old paths such as `/buildings`, `/units`, `/tenants`, `/owner`, `/pm` and `/owner-payment-methods` are no longer reachable (they fall through after the standard authentication guard). The property tables and applied migrations remain for schema history and are not read by SBMS.
 
 ---
 ---
@@ -1920,7 +1918,7 @@ Additional contract-only decisions (no PDF row exists; conservative and reversib
 
 | ID | Decision |
 |---|---|
-| `CQ-01` | Legacy property-management routes are not part of this contract; when disabled they return `410 LEGACY_ENDPOINT_DISABLED` (ADR-004). |
+| `CQ-01` | The property-management API has been removed (ADR-004). No legacy route is part of this contract and old property paths are no longer reachable. |
 | `CQ-02` | Payouts, settlement, fees and invoicing are out of scope in revision 2. `POST /payouts`, `GET /me/earnings` and the admin payout decisions exist only inside the default-off `SBMS_PAYMENTS_ENABLED` router; they are not part of the active contract and need no RBAC row. No `finance` role exists. |
 | `CQ-03` | `POST /job-posts` is open to any authenticated user because FREQ-60 grants gig posting to clients and company providers and the matrix has no gig row. Companies are retired, so the client clause is the active one. Object policy restricts edit/close to the poster. |
 | `CQ-04` | `POST /bookings/:id/payments` is authorized by `book_service` (client) or `check_in_check_out` (provider/staff) because the matrix has no "record payment" row. The provider cannot record a payment for a booking they are not assigned to. |
@@ -2029,7 +2027,7 @@ Revision 2 defines 72 FREQ rows (FREQ-1…47 and FREQ-51…75). FREQ-48, 49 and 
 | Identifiers | UUID strings; no integer primary keys exposed. |
 | State changes | Action endpoints only; no generic status `PATCH`. |
 | Privacy | Phone masking, address gating, coarse map pins, area-level reports, signed URLs only. |
-| Legacy surface | Excluded from the contract; disabled or `410` (ADR-004). |
+| Legacy surface | Removed from the codebase; property tables remain for migration history (ADR-004). |
 | Socket.IO | Realtime never authoritative; REST recovery path for every event. |
 
 ### 19.2 Risks carried into later phases

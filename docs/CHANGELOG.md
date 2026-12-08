@@ -3,6 +3,18 @@
 All Phase 1 design documents and Phase 2+ application changes for the ServiceBook Management System backend.
 Application changes are tracked through the `[SBMS][Phase N][step]` commit convention in the repository history.
 
+## 2026-12-08 — Property-management API removed
+
+- Deleted every legacy property-management router, controller, service,
+  TypeORM entity, payment scheduler, notification stack and the legacy Swagger
+  document from `api/src`.
+- Removed `LEGACY_PM_ENABLED`, the `legacy` config block, `UPLOADS_DIR`, the
+  static `uploads` mount and `/api-docs`. `/openapi.json` remains the SBMS
+  document (non-production only).
+- Property-management tables and applied migrations are retained so migration
+  history stays valid; no SBMS code reads them (ADR-004).
+- Verified with `build`, `lint` and the 20-check end-to-end smoke suite.
+
 ## 2026-12-06 — Support activity scope
 
 - `GET /admin/activity-events` is now scoped server-side: administrators see all

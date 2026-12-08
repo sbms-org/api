@@ -101,9 +101,6 @@ function validate(): ValidationResult {
     if (dbNameVal === 'pms' || dbNameVal === 'property') {
       errors.push(`DB_NAME "${dbName}" is a legacy database name — use "sbms" in production`);
     }
-    if (bool('LEGACY_PM_ENABLED', false)) {
-      errors.push('LEGACY_PM_ENABLED must be false in production for an SBMS deployment');
-    }
   }
 
   return { ok: errors.length === 0, errors };
@@ -158,11 +155,6 @@ function buildConfig() {
         .filter(Boolean),
     },
 
-    legacy: {
-      /** LEGACY_PM_ENABLED — when false, legacy property-management routers are not mounted. */
-      pmEnabled: bool('LEGACY_PM_ENABLED', false),
-    },
-
     sbms: {
       /**
        * Revision 2 (Requirement Analysis and Design Report-1.pdf) puts
@@ -175,10 +167,6 @@ function buildConfig() {
       brokerEnabled: bool('SBMS_BROKER_ENABLED', false),
       /** Company/team surface — retired by revision 2. */
       companiesEnabled: bool('SBMS_COMPANIES_ENABLED', false),
-    },
-
-    upload: {
-      dir: str('UPLOADS_DIR', './uploads'),
     },
 
     maps: {

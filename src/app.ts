@@ -3,8 +3,6 @@ import express, { Application } from 'express';
 import cors from 'cors';
 import rateLimit from 'express-rate-limit';
 import morgan from 'morgan';
-import swaggerUi from 'swagger-ui-express';
-import { swaggerDocument } from './swagger';
 import { sbmsOpenApiDocument } from './openapi/sbms-openapi';
 import { dataSource } from './configurations/db.config';
 import { config } from './configurations/env.config';
@@ -51,7 +49,6 @@ class App {
     this.express.use(express.json());
     this.express.use(express.urlencoded({ extended: false }));
     this.express.use(typeCleanupHandler);
-    this.express.use(express.static('uploads'));
 
     // Logging
     this.express.use(
@@ -65,8 +62,6 @@ class App {
       )
     );
 
-    // Swagger
-    this.express.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerDocument));
   }
 
   private mountRoutes(): void {
@@ -136,27 +131,6 @@ class App {
     }
     if (config.sbms.paymentsEnabled) {
       this.express.use(config.app.apiBase, Routes.SbmsPaymentsRouter);
-    }
-
-    // Legacy property-management routes are frozen behind LEGACY_PM_ENABLED
-    // (ADR-004). They are never mounted on an SBMS deployment by default, and
-    // the modules are not even required unless the flag is on.
-    if (config.legacy.pmEnabled) {
-      const legacy = Routes.loadLegacyRouters();
-      this.express.use(`${config.app.apiBase}/auth`, legacy.AuthRouter);
-      this.express.use(`${config.app.apiBase}/buildings`, legacy.BuildingRouter);
-      this.express.use(`${config.app.apiBase}/units`, legacy.UnitRouter);
-      this.express.use(`${config.app.apiBase}/tenants`, legacy.TenantRouter);
-      this.express.use(`${config.app.apiBase}/owner`, legacy.OwnerRouter);
-      this.express.use(`${config.app.apiBase}/owner-payment-methods`, legacy.OwnerPaymentMethodRouter);
-      this.express.use(`${config.app.apiBase}/tenant`, legacy.TenantAppRouter);
-      this.express.use(`${config.app.apiBase}/admin`, legacy.AdminRouter);
-      this.express.use(`${config.app.apiBase}/pm`, legacy.PmRouter);
-      this.express.use(`${config.app.apiBase}/files`, legacy.FileRouter);
-      this.express.use(`${config.app.apiBase}/jobs`, legacy.JobsRouter);
-      this.express.use(`${config.app.apiBase}/notification-preferences`, legacy.NotificationPreferencesRouter);
-      this.express.use(`${config.app.apiBase}/user`, legacy.UserProfileRouter);
-      this.express.use(`${config.app.apiBase}/test`, legacy.TestNotificationsRouter);
     }
 
     // Handle 404
