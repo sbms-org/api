@@ -16,10 +16,11 @@ export class SbmsApiResponse {
     res: Response,
     data: unknown,
     status = 200,
+    meta: Record<string, unknown> = {},
   ): Response {
     return res.status(status).json({
       data,
-      meta: { request_id: requestId(req, res) },
+      meta: { request_id: requestId(req, res), ...meta },
     });
   }
 

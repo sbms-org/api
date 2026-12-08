@@ -92,6 +92,7 @@ export async function createMyProviderProfile(userId: string, data: {
 export async function updateMyProviderProfile(userId: string, data: Partial<{
   displayName: string; bio: string; yearsExperience: number; serviceRadiusM: number;
   homeLat: number; homeLng: number; isAvailable: boolean; acceptingBookings: boolean;
+  isPublic: boolean;
 }>): Promise<unknown> {
   const fields: string[] = [];
   const values: unknown[] = [];
@@ -103,6 +104,7 @@ export async function updateMyProviderProfile(userId: string, data: Partial<{
   if (data.homeLng !== undefined) { fields.push('home_lng = ?'); values.push(data.homeLng); }
   if (data.isAvailable !== undefined) { fields.push('is_available = ?'); values.push(data.isAvailable ? 1 : 0); }
   if (data.acceptingBookings !== undefined) { fields.push('accepting_bookings = ?'); values.push(data.acceptingBookings ? 1 : 0); }
+  if (data.isPublic !== undefined) { fields.push('is_public = ?'); values.push(data.isPublic ? 1 : 0); }
   if (!fields.length) throw makeError('No fields', 400, 'NO_FIELDS');
   values.push(userId);
   await dataSource.query(`UPDATE provider_profiles SET ${fields.join(', ')}, updated_at = NOW(3) WHERE user_id = ?`, values);

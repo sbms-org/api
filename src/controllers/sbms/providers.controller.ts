@@ -8,7 +8,7 @@ const queryString = (value: unknown): string | undefined =>
 const ProvidersController = {
   async search(req: Request, res: Response, next: NextFunction) {
     try {
-      return SbmsApiResponse.success(req, res, await ProvidersService.searchProviders({
+      const result = await ProvidersService.searchProviders({
         lat: queryString(req.query.lat),
         lng: queryString(req.query.lng),
         radiusKm: queryString(req.query.radius_km),
@@ -16,7 +16,8 @@ const ProvidersController = {
         isAvailable: queryString(req.query.is_available),
         minRating: queryString(req.query.min_rating),
         limit: queryString(req.query.limit) ? Number(req.query.limit) : undefined,
-      }));
+      }) as { data: unknown[]; meta: Record<string, unknown> };
+      return SbmsApiResponse.success(req, res, result.data, 200, result.meta);
     } catch (err) { return next(err); }
   },
 
@@ -44,7 +45,7 @@ const ProvidersController = {
     try {
       const {
         display_name, bio, years_experience, service_radius_m,
-        home_lat, home_lng, is_available, accepting_bookings,
+        home_lat, home_lng, is_available, accepting_bookings, is_public,
       } = req.body;
       const existing = await ProvidersService.getMyProviderProfile(req.sbmsUser!.id);
       if (!existing) {
@@ -74,6 +75,7 @@ const ProvidersController = {
           homeLng: home_lng,
           isAvailable: is_available,
           acceptingBookings: accepting_bookings,
+          isPublic: is_public,
         }),
       );
     } catch (err) { return next(err); }

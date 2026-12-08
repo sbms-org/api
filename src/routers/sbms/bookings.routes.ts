@@ -11,7 +11,7 @@ const router: Router = Router();
 
 router.use(sbmsAuth);
 
-router.get('/', BookingsController.list);
+router.get('/bookings', BookingsController.list);
 
 // Static collection routes must precede `/:bookingId`.
 router.get('/recurring-bookings', requirePermission('book_service'), EngagementController.listRecurring);
@@ -53,7 +53,7 @@ router.delete(
 );
 
 router.post(
-  '/',
+  '/bookings',
   requirePermission('book_service'),
   sbmsValidate([
     body('service_id').isString().notEmpty(),
@@ -78,13 +78,13 @@ router.post(
   BookingsController.create,
 );
 
-router.get('/:bookingId', BookingsController.get);
-router.get('/:bookingId/timeline', BookingsController.timeline);
-router.get('/:bookingId/available-actions', BookingsController.actions);
+router.get('/bookings/:bookingId', BookingsController.get);
+router.get('/bookings/:bookingId/timeline', BookingsController.timeline);
+router.get('/bookings/:bookingId/available-actions', BookingsController.actions);
 
-router.get('/:bookingId/offers', BookingsController.listOffers);
+router.get('/bookings/:bookingId/offers', BookingsController.listOffers);
 router.post(
-  '/:bookingId/offers',
+  '/bookings/:bookingId/offers',
   requireAnyPermission([
     'book_service',
     'confirm_decline_bookings',
@@ -100,17 +100,17 @@ router.post(
   BookingsController.createOffer,
 );
 router.post(
-  '/:bookingId/offers/:offerId/accept',
+  '/bookings/:bookingId/offers/:offerId/accept',
   requirePermission('book_service'),
   BookingsController.acceptOffer,
 );
 router.post(
-  '/:bookingId/offers/:offerId/reject',
+  '/bookings/:bookingId/offers/:offerId/reject',
   requirePermission('book_service'),
   BookingsController.rejectOffer,
 );
 router.delete(
-  '/:bookingId/offers/:offerId',
+  '/bookings/:bookingId/offers/:offerId',
   requireAnyPermission([
     'book_service',
     'confirm_decline_bookings',
@@ -119,22 +119,22 @@ router.delete(
 );
 
 router.post(
-  '/:bookingId/confirm',
+  '/bookings/:bookingId/confirm',
   requirePermission('confirm_decline_bookings'),
   BookingsController.confirm,
 );
 router.post(
-  '/:bookingId/decline',
+  '/bookings/:bookingId/decline',
   requirePermission('confirm_decline_bookings'),
   BookingsController.decline,
 );
 router.post(
-  '/:bookingId/no-show',
+  '/bookings/:bookingId/no-show',
   requirePermission('confirm_decline_bookings'),
   BookingsController.noShow,
 );
 router.post(
-  '/:bookingId/reschedule',
+  '/bookings/:bookingId/reschedule',
   requireAnyPermission(['book_service', 'confirm_decline_bookings']),
   sbmsValidate([
     body('starts_at').isISO8601({ strict: true }),
@@ -143,7 +143,7 @@ router.post(
   BookingsController.reschedule,
 );
 router.post(
-  '/:bookingId/cancel',
+  '/bookings/:bookingId/cancel',
   requireAnyPermission(['book_service', 'confirm_decline_bookings']),
   BookingsController.cancel,
 );
@@ -151,7 +151,7 @@ router.post(
 const partyWrite = requireAnyPermission(['book_service', 'confirm_decline_bookings']);
 
 router.post(
-  '/:bookingId/mode-proposals',
+  '/bookings/:bookingId/mode-proposals',
   partyWrite,
   sbmsValidate([
     body('to_mode').isIn(['provider_comes', 'client_goes', 'third_location', 'in_person', 'home_visit']),
@@ -162,25 +162,25 @@ router.post(
   ]),
   EngagementController.createModeProposal,
 );
-router.get('/:bookingId/mode-proposals', EngagementController.listModeProposals);
+router.get('/bookings/:bookingId/mode-proposals', EngagementController.listModeProposals);
 router.post(
-  '/:bookingId/mode-proposals/:proposalId/accept',
+  '/bookings/:bookingId/mode-proposals/:proposalId/accept',
   partyWrite,
   EngagementController.acceptModeProposal,
 );
 router.post(
-  '/:bookingId/mode-proposals/:proposalId/reject',
+  '/bookings/:bookingId/mode-proposals/:proposalId/reject',
   partyWrite,
   EngagementController.rejectModeProposal,
 );
 
 router.post(
-  '/:bookingId/on-the-way',
+  '/bookings/:bookingId/on-the-way',
   requirePermission('check_in_check_out'),
   EngagementController.onTheWay,
 );
 router.post(
-  '/:bookingId/check-in-codes',
+  '/bookings/:bookingId/check-in-codes',
   requirePermission('check_in_check_out'),
   sbmsValidate([body('type').isIn(['arrive', 'finish'])]),
   EngagementController.createCheckInCode,
@@ -188,7 +188,7 @@ router.post(
 // The client who receives the code is not granted `check_in_check_out`, so the
 // party check inside the service authorises this endpoint.
 router.post(
-  '/:bookingId/check-ins',
+  '/bookings/:bookingId/check-ins',
   sbmsValidate([
     body('type').isIn(['arrive', 'finish']),
     body('code').isString().trim().notEmpty(),
@@ -199,7 +199,7 @@ router.post(
 );
 
 router.post(
-  '/:bookingId/third-location-proposals',
+  '/bookings/:bookingId/third-location-proposals',
   partyWrite,
   sbmsValidate([
     body('meeting_place_id').optional().isUUID(),
@@ -208,21 +208,21 @@ router.post(
   ]),
   EngagementController.createThirdLocation,
 );
-router.get('/:bookingId/third-location-proposals', EngagementController.listThirdLocation);
-router.get('/:bookingId/suggested-meeting-places', EngagementController.suggestedPlaces);
+router.get('/bookings/:bookingId/third-location-proposals', EngagementController.listThirdLocation);
+router.get('/bookings/:bookingId/suggested-meeting-places', EngagementController.suggestedPlaces);
 router.post(
-  '/:bookingId/third-location-proposals/:proposalId/accept',
+  '/bookings/:bookingId/third-location-proposals/:proposalId/accept',
   partyWrite,
   EngagementController.acceptThirdLocation,
 );
 router.post(
-  '/:bookingId/third-location-proposals/:proposalId/reject',
+  '/bookings/:bookingId/third-location-proposals/:proposalId/reject',
   partyWrite,
   EngagementController.rejectThirdLocation,
 );
 
 router.post(
-  '/:bookingId/location-shares',
+  '/bookings/:bookingId/location-shares',
   requirePermission('check_in_check_out'),
   sbmsValidate([
     body('lat').isFloat({ min: -90, max: 90 }),
@@ -232,7 +232,7 @@ router.post(
   EngagementController.createLocationShare,
 );
 router.patch(
-  '/:bookingId/location-shares/:shareId',
+  '/bookings/:bookingId/location-shares/:shareId',
   requirePermission('check_in_check_out'),
   sbmsValidate([
     body('lat').isFloat({ min: -90, max: 90 }),
@@ -241,15 +241,15 @@ router.patch(
   EngagementController.updateLocationShare,
 );
 router.delete(
-  '/:bookingId/location-shares/:shareId',
+  '/bookings/:bookingId/location-shares/:shareId',
   requirePermission('check_in_check_out'),
   EngagementController.stopLocationShare,
 );
-router.get('/:bookingId/location', EngagementController.latestLocation);
-router.get('/:bookingId/eta', EngagementController.eta);
+router.get('/bookings/:bookingId/location', EngagementController.latestLocation);
+router.get('/bookings/:bookingId/eta', EngagementController.eta);
 
 router.post(
-  '/:bookingId/issues',
+  '/bookings/:bookingId/issues',
   requirePermission('create_issues_reports'),
   sbmsValidate([
     body('title').isString().trim().notEmpty(),
@@ -259,9 +259,9 @@ router.post(
   EngagementController.createIssue,
 );
 
-router.get('/:bookingId/reviews', EngagementController.listReviews);
+router.get('/bookings/:bookingId/reviews', EngagementController.listReviews);
 router.post(
-  '/:bookingId/reviews',
+  '/bookings/:bookingId/reviews',
   sbmsValidate([
     body('rating').isInt({ min: 1, max: 5 }),
     body('comment').optional().isString(),
