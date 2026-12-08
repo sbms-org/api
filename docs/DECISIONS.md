@@ -215,3 +215,19 @@
 | `OQ-44` | Administrator "Any" covers profiles, services and comments but never consent decisions, impersonation or append-only history. Admin consent decisions return `403 FORBIDDEN`. |
 
 **Consequences.** `ROLES-MATRIX.md` §4.1 and §5 and `API-CONTRACT.md` §17 and §19 restate these resolutions. The provider consent grant is intentionally present but non-widening; removing it would break the 42-grant contract without adding security, because the service already checks the client party.
+
+---
+
+## ADR-011 — MapTiler is the map tile provider
+
+**Context.** FREQ-17, FREQ-18, FREQ-27 and FREQ-32 require map display in web and mobile, using OpenStreetMap data via Leaflet (web) and `flutter_map` (mobile). The report names OSM tiles but does not select a tile host.
+
+**Decision.**
+
+- MapTiler supplies raster tiles and the style URL. Web uses Leaflet via `react-leaflet`; mobile uses `flutter_map`.
+- `GET /api/v1/config/maps` is public and returns `{ provider, configured, api_key, style_url, tiles_url, attribution }`. It contains no secret: the MapTiler key is a client credential and must be restricted by HTTP referrer/domain in the MapTiler dashboard.
+- `MAPTILER_API_KEY`, `MAPTILER_STYLE_URL` and `MAPTILER_TILES_URL` live in `api/.env`; only placeholders are committed in `.env.example`.
+- If the key is missing the endpoint returns `configured: false` and clients render a labelled placeholder instead of failing.
+- Provider pins use the coordinates returned by discovery. Discovery and the public profile round coordinates to two decimals (about 1 km) server-side, so an exact home address is never published before a booking is confirmed (BR-04); the pin marks an approximate service location, not a street address.
+
+**Consequences.** Rotating the key is a single environment change. Adding a different tile host requires a new ADR because clients read the tile URL from the API rather than hardcoding it.

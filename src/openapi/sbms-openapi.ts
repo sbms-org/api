@@ -19,6 +19,7 @@ export const sbmsOpenApiDocument = {
   servers: [{ url: '/api/v1', description: 'Current deployment' }],
   tags: [
     { name: 'Meta', description: 'Liveness, readiness and API description' },
+    { name: 'Config', description: 'Public client configuration (maps)' },
     { name: 'Auth', description: 'Registration, OTP, login and sessions' },
     { name: 'Discovery', description: 'Search, work feed and saved places' },
     { name: 'Providers', description: 'Profiles, services and availability' },
@@ -55,6 +56,20 @@ export const sbmsOpenApiDocument = {
         operationId: 'getOpenApi',
         summary: 'This document',
         responses: { '200': { description: 'OpenAPI document' } },
+      },
+    },
+    '/config/maps': {
+      get: {
+        tags: ['Config'],
+        operationId: 'getMapConfig',
+        summary: 'Public MapTiler key, style URL and raster tile URL',
+        description:
+          'Unauthenticated. The returned key is intended for client use and ' +
+          'must be restricted by HTTP referrer/domain in the MapTiler console. ' +
+          'Secrets are never returned.',
+        responses: {
+          '200': { description: 'Map provider configuration' },
+        },
       },
     },
     '/auth/register': {
