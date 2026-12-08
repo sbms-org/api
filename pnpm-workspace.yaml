@@ -1,0 +1,7 @@
+allowBuilds:
+  '@firebase/util': false
+  '@scarf/scarf': false
+  bcrypt: false
+  esbuild: false
+  protobufjs: false
+  unrs-resolver: false
