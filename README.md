@@ -74,8 +74,17 @@ trust store instead of crashing the process.
 | `/api/v1/admin` | verification, moderation, reports, settings, activity |
 
 `GET /health` and `GET /ready` are outside `/api/v1`. `/ready` reports database
-connectivity and pending migrations. `/openapi.json` serves the SBMS document
-in non-production environments.
+connectivity and pending migrations.
+
+## API documentation
+
+- **Swagger UI:** <http://localhost:4242/api-docs>
+- **OpenAPI 3.1 document:** <http://localhost:4242/openapi.json>
+
+Both are served from `src/openapi/sbms-openapi.ts`, which describes the routes
+actually mounted by the SBMS routers. Public operations override the global
+bearer requirement, and the UI keeps an authorized token across reloads. Set
+`API_DOCS_ENABLED=false` to hide both endpoints.
 
 Payment, broker and company routers remain implemented but are mounted only when
 `SBMS_PAYMENTS_ENABLED`, `SBMS_BROKER_ENABLED` or `SBMS_COMPANIES_ENABLED` is

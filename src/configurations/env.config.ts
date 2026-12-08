@@ -148,6 +148,12 @@ function buildConfig() {
       port: num('PORT', 4242),
       nodeEnv,
       apiBase: str('API_BASE', '/api/v1'),
+      /**
+       * Swagger UI at /api-docs and the machine-readable document at
+       * /openapi.json. Enabled by default; set API_DOCS_ENABLED=false to hide
+       * the documentation surface (for example on a locked-down deployment).
+       */
+      apiDocsEnabled: bool('API_DOCS_ENABLED', true),
       defaultTimezone: str('DEFAULT_TIMEZONE', 'Africa/Addis_Ababa'),
       corsOrigins: str('CORS_ORIGINS', 'http://localhost:5173,http://localhost:3000')
         .split(',')

@@ -3,6 +3,7 @@ import express, { Application } from 'express';
 import cors from 'cors';
 import rateLimit from 'express-rate-limit';
 import morgan from 'morgan';
+import swaggerUi from 'swagger-ui-express';
 import { sbmsOpenApiDocument } from './openapi/sbms-openapi';
 import { dataSource } from './configurations/db.config';
 import { config } from './configurations/env.config';
@@ -41,7 +42,10 @@ class App {
     const limiter = rateLimit({
       windowMs: 15 * 60 * 1000,
       max: 100,
-      skip: (req) => (req as any).isDevTesting,
+      skip: (req) =>
+        (req as any).isDevTesting ||
+        req.path === '/openapi.json' ||
+        req.path.startsWith('/api-docs'),
       message: 'Too many requests from this IP, please try again after 15 minutes',
     });
     this.express.use(limiter);
@@ -96,13 +100,32 @@ class App {
       }
     });
 
-    this.express.get('/openapi.json', (req, res) => {
-      if (config.app.nodeEnv === 'production') {
-        res.status(404).json({ error: 'Not found' });
-        return;
-      }
-      res.status(200).json(sbmsOpenApiDocument);
-    });
+    // Interactive API documentation (Swagger UI) and the machine-readable
+    // OpenAPI document. Both are opt-out via API_DOCS_ENABLED=false.
+    if (config.app.apiDocsEnabled) {
+      this.express.use(
+        '/api-docs',
+        swaggerUi.serve,
+        swaggerUi.setup(sbmsOpenApiDocument, {
+          customSiteTitle: 'SBMS API Documentation',
+          customCss: '.swagger-ui .topbar { display: none }',
+          swaggerOptions: {
+            persistAuthorization: true,
+            displayRequestDuration: true,
+            tryItOutEnabled: true,
+            filter: true,
+            docExpansion: 'none',
+            defaultModelsExpandDepth: 1,
+            tagsSorter: 'alpha',
+            operationsSorter: 'alpha',
+          },
+        }),
+      );
+
+      this.express.get('/openapi.json', (req, res) => {
+        res.status(200).json(sbmsOpenApiDocument);
+      });
+    }
 
     this.express.use(`${config.app.apiBase}/auth`, Routes.SbmsAuthRouter);
 

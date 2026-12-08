@@ -1251,7 +1251,8 @@ Rows in §10.1, §10.7 and §10.8 that describe companies, broker or payment ope
 | `POST /files/:fileId/signed-url` | auth (authorized) | 11, 39 | Short-lived private URL. |
 | `GET /health` | public | — | Liveness only; no dependency details. |
 | `GET /ready` | public | — | Readiness: database reachable and no pending TypeORM migrations. Returns `503` with `reason` otherwise. |
-| `GET /openapi.json` | public (non-production) | — | Serves the generated document; disabled in production. |
+| `GET /openapi.json` | public | — | Serves the SBMS OpenAPI 3.1 document. Enabled unless `API_DOCS_ENABLED=false`. |
+| `GET /api-docs` | public | — | Swagger UI for the same document. Enabled unless `API_DOCS_ENABLED=false`. |
 
 ---
 ---
@@ -1740,6 +1741,8 @@ SMS delivery receipts, email bounces, and push receipts are ingested by adapters
 ---
 
 ## 14. OpenAPI Source of Truth and Governance
+
+> **Implementation status (2026-12-08).** The machine-readable document is currently built in `src/openapi/sbms-openapi.ts` and describes every mounted SBMS route. It is served as OpenAPI 3.1 at `GET /openapi.json` and rendered by Swagger UI at `GET /api-docs`; both are enabled unless `API_DOCS_ENABLED=false`. The document build fails at startup if two operations share a method and path. The split YAML layout, Redocly pipeline and typed-client generation below remain the target for the full governance programme.
 
 ### 14.1 Structure
 

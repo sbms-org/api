@@ -3,6 +3,22 @@
 All Phase 1 design documents and Phase 2+ application changes for the ServiceBook Management System backend.
 Application changes are tracked through the `[SBMS][Phase N][step]` commit convention in the repository history.
 
+## 2026-12-08 — Swagger UI for the SBMS API
+
+- Replaced the bootstrap OpenAPI stub with a complete OpenAPI 3.1 document in
+  `src/openapi/sbms-openapi.ts`: 252 operations across 202 paths, covering
+  every mounted SBMS router.
+- Documents the success/error envelopes, bearer auth, idempotency headers,
+  device headers, path/query parameters and request bodies for the main flows.
+- Serves Swagger UI at `GET /api-docs` and the document at `GET /openapi.json`.
+  Both are controlled by `API_DOCS_ENABLED` (default `true`).
+- Excludes the documentation endpoints from the global rate limiter and
+  persists authorization across page reloads in the UI.
+- Retired broker, company and payment routers remain absent because they are
+  not mounted by default (ADR-009).
+- Verified: build, lint, document `$ref`/operation-ID checks, route-coverage
+  comparison and the 20-check end-to-end smoke suite.
+
 ## 2026-12-08 — Property-management API removed
 
 - Deleted every legacy property-management router, controller, service,
