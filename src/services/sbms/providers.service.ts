@@ -19,7 +19,6 @@ export async function searchProviders(filters: {
   const limit = Math.min(Number(filters.limit ?? 20), 100);
   const conditions: string[] = ['pp.is_public = 1'];
   const params: unknown[] = [];
-
   if (filters.isAvailable !== undefined) {
     conditions.push('pp.is_available = ?');
     params.push(filters.isAvailable === 'true' ? 1 : 0);
@@ -52,9 +51,13 @@ export async function searchProviders(filters: {
   }
 
   const where = `WHERE ${conditions.join(' AND ')}`;
+  // BR-04: discovery shows an approximate service location, never an exact
+  // home address. Two decimal places (~1 km) is enough for map discovery and
+  // the exact point is revealed only inside a confirmed booking.
   const rows = await dataSource.query(
     `SELECT pp.id, pp.user_id, pp.display_name, pp.avg_rating, pp.total_bookings,
-            pp.is_available, pp.accepting_bookings, pp.home_lat, pp.home_lng,
+            pp.is_available, pp.accepting_bookings,
+            ROUND(pp.home_lat, 2) AS home_lat, ROUND(pp.home_lng, 2) AS home_lng,
             pp.verification_level${distanceSelect}
      FROM provider_profiles pp ${where} ORDER BY pp.avg_rating DESC LIMIT ?`,
     [...params, limit],
@@ -65,7 +68,11 @@ export async function searchProviders(filters: {
 export async function getProviderProfile(id: string): Promise<unknown> {
   const rows = await dataSource.query('SELECT * FROM provider_profiles WHERE id = ? LIMIT 1', [id]);
   if (!rows?.length) throw makeError('Provider not found', 404, 'PROVIDER_NOT_FOUND');
-  return rows[0];
+  const profile = rows[0] as Record<string, unknown>;
+  // BR-04: public profile carries a coarse location only.
+  if (profile.home_lat != null) profile.home_lat = Math.round(Number(profile.home_lat) * 100) / 100;
+  if (profile.home_lng != null) profile.home_lng = Math.round(Number(profile.home_lng) * 100) / 100;
+  return profile;
 }
 
 export async function getMyProviderProfile(userId: string): Promise<unknown | null> {
