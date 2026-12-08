@@ -1,7 +1,7 @@
 {
-  "name": "pm-api",
+  "name": "sbms-api",
   "version": "1.0.0",
-  "description": "property management v1 api",
+  "description": "ServiceBook Management System (SBMS) revision-2 API",
   "main": "index.ts",
   "scripts": {
     "start": "tsx src/index.ts",

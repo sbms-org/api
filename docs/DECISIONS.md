@@ -8,7 +8,7 @@
 | ADR-001 | Backend stack is Express 5 + TypeScript + TypeORM + MySQL + Socket.IO | 2026-12-01 | Accepted |
 | ADR-002 | All clients use `/api/v1` only; Supabase and direct database access are removed | 2026-12-01 | Accepted |
 | ADR-003 | RBAC is normalized into `roles`, `permissions`, `role_permissions`, `user_roles` | 2026-12-01 | Accepted |
-| ADR-004 | Legacy property-management routes are frozen behind a feature flag, not deleted | 2026-12-01 | Accepted |
+| ADR-004 | Legacy property-management API removed; SBMS is the only surface | 2026-12-01 (revised 2026-12-08) | Accepted |
 | ADR-005 | Money is stored and computed as integer minor units (ETB cents) | 2026-12-01 | Accepted |
 | ADR-006 | SBMS uses a fresh MySQL schema; no legacy table reuse and no automatic data migration | 2026-12-01 | Accepted |
 | ADR-007 | Versioned TypeORM migrations are the only schema authority; `synchronize` is always false | 2026-12-01 | Accepted |
@@ -84,17 +84,18 @@
 
 ---
 
-## ADR-004 — Legacy property-management surface
+## ADR-004 — Legacy property-management API removed
 
-**Context.** `CQ-01` asks whether to delete the existing building/unit/tenant/rent endpoints. No in-repo client calls them, but a deployed consumer may exist.
+**Context.** `CQ-01` asked whether to delete the existing building/unit/tenant/rent endpoints. ADR-004 originally froze them behind `LEGACY_PM_ENABLED=false` for one release so a possible deployed consumer could be observed. No consumer reported in that window, SBMS is now the only supported product surface, and the revised report does not include property management.
 
 **Decision.**
 
-- Add `LEGACY_PM_ENABLED` (default `false`). When false, the property routers (`/buildings`, `/units`, `/tenants`, `/owner`, `/pm`, `/owner-payment-methods`, `/admin` legacy handlers, `/jobs`) are not mounted.
-- Keep the source and tables for one release after SBMS reaches parity, so rollback is possible.
-- Remove `/test/*` from every non-test environment immediately when the router is next touched.
-- Delete the legacy code and tables only after (a) a release with the flag off and no reported consumer, and (b) explicit approval recorded in `DECISIONS.md`.
-- Do **not** reuse `building`, `unit`, `tenant`, `payment`, or `receipt` tables for SBMS concepts.
+- The property-management routers, controllers, services, entities, payment scheduler, notification stack and legacy Swagger document are **deleted** from `api/src`. The process no longer contains `/buildings`, `/units`, `/tenants`, `/owner`, `/owner-payment-methods`, `/pm`, the legacy `/admin` handlers, `/files`, `/jobs`, legacy `/auth`, `/notification-preferences`, `/user` or `/test` routes.
+- `LEGACY_PM_ENABLED`, `UPLOADS_DIR`, the `legacy` config block and the `/api-docs` legacy Swagger mount are removed. The machine-readable SBMS document remains at `/openapi.json` (non-production).
+- Property-management tables and their applied migrations remain in the repository and database. Removing an applied migration would corrupt migration history; no SBMS code reads those tables, and a separate, reviewed migration may drop them later.
+- `/api/v1` SBMS routes are the only HTTP surface.
+
+**Consequences.** There is no runtime rollback flag. Rollback is a redeploy of a previous commit, which still expects its own property-management database. The legacy database is untouched and can be decommissioned separately. New code must not reference property-management tables or roles.
 
 ---
 
@@ -131,7 +132,7 @@
 - No cross-schema foreign keys, views, triggers, or joins. The SBMS DataSource contains only SBMS entities.
 - No automatic data migration from the legacy schema or from Supabase. Existing property users are not SBMS users. The bootstrap administrator is created by the one-time `db:bootstrap-admin` command; every other account is onboarded through SBMS registration or an explicit, audited admin action.
 - If the product owner later wants to preserve specific legacy identities, that is a separate, reviewed import script with a CSV manifest; it is **not** part of the v1 migration path.
-- The legacy application code stays for one release behind `LEGACY_PM_ENABLED=false` (`ADR-004`). The legacy deployment keeps its own runtime and database; the SBMS process does not open a second DataSource.
+- The legacy application code has been removed (ADR-004). The legacy deployment keeps its own runtime and database; the SBMS process does not open a second DataSource.
 
 **Consequences.**
 

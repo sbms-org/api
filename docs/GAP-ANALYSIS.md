@@ -6,6 +6,8 @@
 > **No code is changed by this step.**
 >
 > **Revision-2 update (2026-12-04):** requirements are now taken from the revised 88-page Requirement Analysis and Design Report-1.pdf; see [`SBMS-REQUIREMENTS-EXTRACT.md`](./SBMS-REQUIREMENTS-EXTRACT.md) and [`REVISION-2-DELTA.md`](./REVISION-2-DELTA.md). References below to 7 roles, 19 permissions, 69 grants and 85 FRs are revision-1 history.
+>
+> **Update 2026-12-08:** the property-management API has been removed (ADR-004); the legacy columns in this analysis are historical.
 
 ---
 

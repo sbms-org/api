@@ -1,6 +1,5 @@
 import app, { appReady } from './app';
 import logger from './configurations/logger';
-import { config } from './configurations/env.config';
 import { dataSource } from './configurations/db.config';
 import { Server } from 'http';
 
@@ -14,20 +13,6 @@ const start = async (): Promise<void> => {
 
   server = app.listen(port, '0.0.0.0', () => {
     logger.info(`Server (PID ${process.pid}) is running on port ${port}`);
-
-    // The payment scheduler belongs to the frozen legacy property-management
-    // surface. SBMS revision 2 has no in-app payments (ADR-009).
-    if (config.legacy.pmEnabled) {
-      import('./jobs/payment.scheduler')
-        .then(({ PaymentScheduler }) => {
-          const scheduler = new PaymentScheduler();
-          scheduler.start();
-          logger.info('Payment Scheduler started');
-        })
-        .catch((error) => {
-          logger.error('Payment Scheduler failed to start', error);
-        });
-    }
   });
 };
 

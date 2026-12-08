@@ -946,7 +946,7 @@ The nightly job recomputes from `bookings`, `payments`, `ledger_entries`, `activ
 
 ### 13.5 `feature_flags` — FREQ-82
 
-`flag_key VARCHAR(80)` PK, `enabled TINYINT(1)`, `rollout JSON NULL` (percentage, user allow-list, role allow-list), `description VARCHAR(255)`, `updated_by`, `updated_at`. `LEGACY_PM_ENABLED` is an **environment** flag (ADR-004), not a database flag, because it decides whether routes are mounted at boot.
+`flag_key VARCHAR(80)` PK, `enabled TINYINT(1)`, `rollout JSON NULL` (percentage, user allow-list, role allow-list), `description VARCHAR(255)`, `updated_by`, `updated_at`. The removed `LEGACY_PM_ENABLED` was an environment flag (ADR-004), never a database flag.
 
 ### 13.6 `localization_strings` — FREQ-82, 84
 
