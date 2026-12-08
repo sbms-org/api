@@ -91,7 +91,7 @@
 **Decision.**
 
 - The property-management routers, controllers, services, entities, payment scheduler, notification stack and legacy Swagger document are **deleted** from `api/src`. The process no longer contains `/buildings`, `/units`, `/tenants`, `/owner`, `/owner-payment-methods`, `/pm`, the legacy `/admin` handlers, `/files`, `/jobs`, legacy `/auth`, `/notification-preferences`, `/user` or `/test` routes.
-- `LEGACY_PM_ENABLED`, `UPLOADS_DIR`, the `legacy` config block and the `/api-docs` legacy Swagger mount are removed. The machine-readable SBMS document remains at `/openapi.json` (non-production).
+- `LEGACY_PM_ENABLED`, `UPLOADS_DIR`, the `legacy` config block and the legacy property-management Swagger document are removed. The SBMS OpenAPI document is served at `/openapi.json` and rendered at `/api-docs` by Swagger UI, both controllable with `API_DOCS_ENABLED`.
 - Property-management tables and their applied migrations remain in the repository and database. Removing an applied migration would corrupt migration history; no SBMS code reads those tables, and a separate, reviewed migration may drop them later.
 - `/api/v1` SBMS routes are the only HTTP surface.
 

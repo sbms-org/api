@@ -6,7 +6,7 @@
 > **Date:** 2026-12-01
 > **Update 2026-12-01:** the conflicts in this audit are now resolved by product-owner decisions. See [`DECISIONS.md`](./DECISIONS.md): ADR-001 (Express/MySQL/Socket.IO), ADR-002 (API-only clients, Supabase removed), ADR-004 (legacy surface frozen), ADR-006 (fresh schema, no data import), ADR-007 (migrations only); execution is in [`MIGRATION-PLAN.md`](./MIGRATION-PLAN.md).
 > **Update 2026-12-04 (revision 2):** the revised `Requirement Analysis and Design Report-1.pdf` supersedes the 93-page document. Active RBAC is now 4 roles / 18 permissions / 42 grants (ADR-008), and payment/invoice/fee/payout, broker and company surfaces are out of scope or dormant (ADR-009). The historical audit below describes the pre-SBMS baseline and is retained for context; current requirements are in [`SBMS-REQUIREMENTS-EXTRACT.md`](./SBMS-REQUIREMENTS-EXTRACT.md) and [`REVISION-2-DELTA.md`](./REVISION-2-DELTA.md).
-> **Update 2026-12-08:** the legacy property-management API has been removed (ADR-004). The route inventory below is historical and no longer exists in `api/src`.
+> **Update 2026-12-08:** the legacy property-management API has been removed (ADR-004). The route inventory below is historical and no longer exists in `api/src`. The SBMS OpenAPI document now lives in `src/openapi/sbms-openapi.ts` and is served with Swagger UI at `/api-docs`.
 
 ---
 

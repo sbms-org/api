@@ -97,7 +97,8 @@ The active RBAC set is exactly the four actors of Table 2.4. The 42 grants are t
 | Endpoint | Notes |
 |---|---|
 | `GET /ready` | DB reachable and no pending migrations |
-| `GET /openapi.json` | Bootstrap SBMS OpenAPI document; 404 in production |
+| `GET /openapi.json` | SBMS OpenAPI 3.1 document; enabled unless `API_DOCS_ENABLED=false` |
+| `GET /api-docs` | Swagger UI for the same document |
 
 ### 5.2 Retired from the default mount
 
@@ -130,8 +131,8 @@ The active RBAC set is exactly the four actors of Table 2.4. The 42 grants are t
 |---|---|
 | `src/migrations/20260101000020-revision2-rbac-verification.ts` | New revision-2 schema/RBAC migration |
 | `src/configurations/env.config.ts` | Add `sbms.paymentsEnabled`, `sbms.brokerEnabled`, `sbms.companiesEnabled` |
-| `src/app.ts` | Conditional mounts; `/ready`; `/openapi.json`; legacy PM flag |
-| `src/openapi/sbms-openapi.ts` | Bootstrap OpenAPI document |
+| `src/app.ts` | Conditional mounts; `/ready`; `/openapi.json`; Swagger UI at `/api-docs` |
+| `src/openapi/sbms-openapi.ts` | OpenAPI 3.1 document covering every mounted SBMS route |
 | `src/routers/sbms/hiring.routes.ts` | Hiring split from broker |
 | `src/routers/sbms/auth.routes.ts` | Registration only client/provider; switch only 4 roles |
 | `src/services/sbms/auth.service.ts` | Remove broker role; MFA for provider/admin |
