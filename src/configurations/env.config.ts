@@ -7,7 +7,7 @@
  */
 
 import dotenv from 'dotenv';
-dotenv.config();
+dotenv.config({ quiet: true });
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -128,6 +128,8 @@ function buildConfig() {
       name: rawDbName,
       ssl: bool('DB_SSL', false),
       caPath: str('DB_CA_PATH', ''),
+      /** Inline PEM bundle for hosts that cannot mount a CA file (e.g. Render). */
+      caPem: str('DB_CA_PEM', ''),
       poolSize: num('DB_POOL_SIZE', 10),
       /** synchronize is ALWAYS false — ADR-007. Schema is managed by TypeORM migrations only. */
       synchronize: false as const,
