@@ -34,10 +34,14 @@ function deviceIdFromRequest(req: Request): string {
 }
 
 function authCookieOptions() {
+  // Browsers only send cookies on cross-site requests when SameSite=None, and
+  // SameSite=None requires Secure. Deployed web/admin clients are a different
+  // origin from the API, so production must use None; local HTTP dev uses Lax.
+  const isProduction = !['development', 'test'].includes(config.app.nodeEnv);
   return {
     httpOnly: true,
-    secure: !['development', 'test'].includes(config.app.nodeEnv),
-    sameSite: 'strict' as const,
+    secure: isProduction,
+    sameSite: (isProduction ? 'none' : 'lax') as 'none' | 'lax',
     path: `${config.app.apiBase}/auth/refresh`,
     maxAge: config.jwt.refreshTtlSeconds * 1000,
   };

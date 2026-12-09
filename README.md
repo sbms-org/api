@@ -40,6 +40,18 @@ bundle use either:
 A missing `DB_CA_PATH` is logged without the path and falls back to the system
 trust store instead of crashing the process.
 
+### Deployed clients (Render API)
+
+Mobile, web and admin default to the Render API
+`https://api-l6yn.onrender.com/api/v1`. Because deployed web/admin clients are a
+different origin from the API:
+
+- add every deployed client origin to `CORS_ORIGINS` (comma-separated, no
+  wildcard); and
+- the `sbms_refresh` cookie is issued with `SameSite=None; Secure` in
+  production, so the API must be served over HTTPS. Local development keeps
+  `SameSite=Lax` on HTTP.
+
 ## Scripts
 
 | Script | Purpose |
