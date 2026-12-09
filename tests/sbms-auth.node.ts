@@ -108,6 +108,7 @@ test('registration creates a hashed OTP challenge and verification opens a sessi
     fullName: 'Selam Tesfaye',
     email: 'Selam@Example.com',
     password: 'a-long-test-password',
+    dateOfBirth: '1990-01-01',
     locale: 'am',
     termsAccepted: true,
   });
