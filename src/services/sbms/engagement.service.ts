@@ -13,6 +13,7 @@ import { dataSource } from '../../configurations/db.config';
 import { sbmsError } from '../../utils/sbms-errors';
 import { BookingViewer } from './bookings.service';
 import { createIssue } from './support.service';
+import { recomputeProviderBookingStats, recomputeProviderRatingStats } from './providers.service';
 
 interface QueryManager {
   query(sql: string, params?: unknown[]): Promise<any>;
@@ -367,13 +368,22 @@ export async function checkIn(
         [bookingId],
       );
       await appendHistory(manager, bookingId, booking.status, 'arrived', viewer.id);
-    } else if (input.type === 'finish' && ['arrived', 'in_progress'].includes(booking.status)) {
+    // } else if (input.type === 'finish' && ['arrived', 'in_progress'].includes(booking.status)) {
+    //   await manager.query(
+    //     `UPDATE bookings SET status = 'completed', actual_end = NOW(3),
+    //        completed_at = COALESCE(completed_at, NOW(3)), version = version + 1 WHERE id = ?`,
+    //     [bookingId],
+    //   );
+    //   await appendHistory(manager, bookingId, booking.status, 'completed', viewer.id);
+        } else if (input.type === 'finish' && ['arrived', 'in_progress'].includes(booking.status)) {
       await manager.query(
         `UPDATE bookings SET status = 'completed', actual_end = NOW(3),
            completed_at = COALESCE(completed_at, NOW(3)), version = version + 1 WHERE id = ?`,
         [bookingId],
       );
       await appendHistory(manager, bookingId, booking.status, 'completed', viewer.id);
+      // Denormalized explore/profile counters
+      await recomputeProviderBookingStats(manager, String(booking.provider_id));
     }
     return { booking_id: bookingId, type: input.type, status: 'recorded' };
   });
@@ -739,13 +749,30 @@ export async function createBookingReview(
   if (existing.length) {
     throw sbmsError('You have already reviewed this booking', 409, 'STATE_CONFLICT');
   }
+  // const revieweeId = booking.provider_user_id;
+  // const id = uuidv4();
+  // await dataSource.query(
+  //   `INSERT INTO reviews (id, booking_id, reviewer_id, reviewee_id, rating, comment)
+  //    VALUES (?, ?, ?, ?, ?, ?)`,
+  //   [id, bookingId, viewer.id, revieweeId, input.rating, input.comment ?? null],
+  // );
+  // const rows = await dataSource.query('SELECT * FROM reviews WHERE id = ?', [id]);
+  // return rows[0];
+  
   const revieweeId = booking.provider_user_id;
+  const providerProfileId = String(booking.provider_id);
   const id = uuidv4();
-  await dataSource.query(
-    `INSERT INTO reviews (id, booking_id, reviewer_id, reviewee_id, rating, comment)
-     VALUES (?, ?, ?, ?, ?, ?)`,
-    [id, bookingId, viewer.id, revieweeId, input.rating, input.comment ?? null],
-  );
+
+  await dataSource.transaction(async (manager) => {
+    await manager.query(
+      `INSERT INTO reviews (id, booking_id, reviewer_id, reviewee_id, rating, comment)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [id, bookingId, viewer.id, revieweeId, input.rating, input.comment ?? null],
+    );
+    // Keep provider_profiles.avg_rating / rating_count in sync (client → provider only).
+    await recomputeProviderRatingStats(manager, providerProfileId);
+  });
+
   const rows = await dataSource.query('SELECT * FROM reviews WHERE id = ?', [id]);
   return rows[0];
 }
