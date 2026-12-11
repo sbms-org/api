@@ -514,24 +514,52 @@ export async function requestConsent(
     throw sbmsError('Consent must be requested from the booking client', 400, 'VALIDATION_FAILED');
   }
 
-  return dataSource.transaction(async (manager) => {
+  // return dataSource.transaction(async (manager) => {
+  //   const previous = await latestConsent(manager, postId);
+  //   if (hasCurrentConsent(post, previous)) {
+  //     throw sbmsError('Consent is already granted for this version', 409, 'STATE_CONFLICT');
+  //   }
+  //   const id = uuidv4();
+  //   await manager.query(
+  //     `INSERT INTO consent_records
+  //        (id, post_id, client_id, booking_id, decision, supersedes_id, method, expires_at)
+  //      VALUES (?, ?, ?, ?, 'pending', ?, 'in_app', ?)`,
+  //     [id, postId, clientId, post.source_booking_id, previous?.id ?? null, input.expiresAt ?? null],
+  //   );
+  //   await manager.query(
+  //     `UPDATE work_posts SET status = 'consent_requested', updated_at = NOW(3) WHERE id = ?`,
+  //     [postId],
+  //   );
+  //   return getConsent(id, viewer);
+  // });
+    const consentId = uuidv4();
+
+  await dataSource.transaction(async (manager) => {
     const previous = await latestConsent(manager, postId);
     if (hasCurrentConsent(post, previous)) {
       throw sbmsError('Consent is already granted for this version', 409, 'STATE_CONFLICT');
     }
-    const id = uuidv4();
     await manager.query(
       `INSERT INTO consent_records
          (id, post_id, client_id, booking_id, decision, supersedes_id, method, expires_at)
        VALUES (?, ?, ?, ?, 'pending', ?, 'in_app', ?)`,
-      [id, postId, clientId, post.source_booking_id, previous?.id ?? null, input.expiresAt ?? null],
+      [
+        consentId,
+        postId,
+        clientId,
+        post.source_booking_id,
+        previous?.id ?? null,
+        input.expiresAt ?? null,
+      ],
     );
     await manager.query(
       `UPDATE work_posts SET status = 'consent_requested', updated_at = NOW(3) WHERE id = ?`,
       [postId],
     );
-    return getConsent(id, viewer);
   });
+
+  // Transaction committed — row is visible on any connection
+  return getConsent(consentId, viewer);
 }
 
 export async function publishWorkPost(postId: string, viewer: BookingViewer): Promise<unknown> {
@@ -732,8 +760,8 @@ async function appendConsentDecision(
     throw sbmsError('This consent request is no longer current', 409, 'STATE_CONFLICT');
   }
 
+  const id = uuidv4();
   return dataSource.transaction(async (manager) => {
-    const id = uuidv4();
     await manager.query(
       `INSERT INTO consent_records
          (id, post_id, client_id, booking_id, decision, supersedes_id, method, expires_at)
@@ -788,9 +816,9 @@ export async function withdrawConsent(
     throw sbmsError('Only the client of this booking may withdraw consent', 403, 'FORBIDDEN');
   }
   const consent = rows[0];
-
+  
+  const id = uuidv4();
   return dataSource.transaction(async (manager) => {
-    const id = uuidv4();
     await manager.query(
       `INSERT INTO consent_records
          (id, post_id, client_id, booking_id, decision, supersedes_id, method)
