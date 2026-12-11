@@ -79,6 +79,24 @@ async function latestConsent(
   return rows[0] ?? null;
 }
 
+/**
+ * Consent only covers the media version it was granted for. Adding or removing
+ * media resets a verified job to `consent_pending`, so a stale grant must not
+ * unlock publishing or unhiding.
+ */
+function hasCurrentConsent(
+  post: Record<string, any>,
+  consent: Record<string, any> | null,
+): boolean {
+  if (!consent || !['granted', 'limited'].includes(consent.decision)) return false;
+  return ![
+    'consent_pending',
+    'consent_requested',
+    'consent_declined',
+    'consent_revoked',
+  ].includes(post.status);
+}
+
 function projectPost(post: Record<string, any>, media: unknown[], consent: Record<string, any> | null) {
   return {
     id: post.id,
@@ -365,7 +383,7 @@ export async function updateWorkPost(
     // `publishWorkPost`.
     if (input.status === 'published' && post.source_booking_id) {
       const consent = await latestConsent(dataSource, postId);
-      if (!consent || !['granted', 'limited'].includes(consent.decision)) {
+      if (!hasCurrentConsent(post, consent)) {
         throw sbmsError(
           'Consent must be granted before publishing a verified job',
           409,
@@ -498,7 +516,7 @@ export async function requestConsent(
 
   return dataSource.transaction(async (manager) => {
     const previous = await latestConsent(manager, postId);
-    if (previous && ['granted', 'limited'].includes(previous.decision)) {
+    if (hasCurrentConsent(post, previous)) {
       throw sbmsError('Consent is already granted for this version', 409, 'STATE_CONFLICT');
     }
     const id = uuidv4();
@@ -522,7 +540,7 @@ export async function publishWorkPost(postId: string, viewer: BookingViewer): Pr
 
   if (post.source_booking_id) {
     const consent = await latestConsent(dataSource, postId);
-    if (!consent || !['granted', 'limited'].includes(consent.decision)) {
+    if (!hasCurrentConsent(post, consent)) {
       throw sbmsError('Consent must be granted before publishing a verified job', 409, 'STATE_CONFLICT');
     }
   }
@@ -545,7 +563,7 @@ export async function hideWorkPost(
   if (!hidden) {
     if (post.source_booking_id) {
       const consent = await latestConsent(dataSource, postId);
-      if (!consent || !['granted', 'limited'].includes(consent.decision)) {
+      if (!hasCurrentConsent(post, consent)) {
         throw sbmsError('Consent is not valid for this version', 409, 'STATE_CONFLICT');
       }
     }
@@ -626,11 +644,16 @@ export async function listMyConsents(
     params.push(status);
   }
   return dataSource.query(
-    `SELECT cr.*, wp.caption, wp.status AS post_status, wp.media_version
+    `SELECT cr.*, wp.caption, wp.status AS post_status, wp.media_version,
+            COALESCE(NULLIF(pp.display_name, ''), NULLIF(pu.full_name, ''), 'Provider')
+              AS provider_display_name
      FROM consent_records cr
      JOIN work_posts wp ON wp.id = cr.post_id
+     LEFT JOIN provider_profiles pp ON pp.user_id = wp.provider_user_id
+     LEFT JOIN users pu ON pu.id = wp.provider_user_id
      WHERE ${conditions.join(' AND ')}
        AND NOT EXISTS (SELECT 1 FROM consent_records newer WHERE newer.supersedes_id = cr.id)
+       AND (cr.decision <> 'pending' OR wp.status = 'consent_requested')
      ORDER BY cr.decided_at DESC`,
     params,
   );
@@ -641,8 +664,14 @@ export async function getConsent(
   viewer: BookingViewer,
 ): Promise<unknown> {
   const rows = await dataSource.query(
-    `SELECT cr.*, wp.provider_user_id, wp.company_id, wp.media_version, wp.caption, wp.status AS post_status
-     FROM consent_records cr JOIN work_posts wp ON wp.id = cr.post_id
+    `SELECT cr.*, wp.provider_user_id, wp.company_id, wp.media_version, wp.caption,
+            wp.status AS post_status,
+            COALESCE(NULLIF(pp.display_name, ''), NULLIF(pu.full_name, ''), 'Provider')
+              AS provider_display_name
+     FROM consent_records cr
+     JOIN work_posts wp ON wp.id = cr.post_id
+     LEFT JOIN provider_profiles pp ON pp.user_id = wp.provider_user_id
+     LEFT JOIN users pu ON pu.id = wp.provider_user_id
      WHERE cr.id = ? LIMIT 1`,
     [consentId],
   );
@@ -681,7 +710,8 @@ async function appendConsentDecision(
     throw sbmsError('Invalid consent decision', 400, 'VALIDATION_FAILED');
   }
   const rows = await dataSource.query(
-    `SELECT cr.*, wp.source_booking_id FROM consent_records cr
+    `SELECT cr.*, wp.source_booking_id, wp.status AS post_status
+     FROM consent_records cr
      JOIN work_posts wp ON wp.id = cr.post_id WHERE cr.id = ? LIMIT 1`,
     [consentId],
   );
@@ -695,6 +725,11 @@ async function appendConsentDecision(
   const latest = await latestConsent(dataSource, consent.post_id);
   if (!latest || latest.id !== consentId) {
     throw sbmsError('This consent has already been superseded', 409, 'STATE_CONFLICT');
+  }
+  // A media change between the request and the decision resets the post to
+  // `consent_pending`, which makes the pending request stale.
+  if (consent.decision !== 'pending' || consent.post_status !== 'consent_requested') {
+    throw sbmsError('This consent request is no longer current', 409, 'STATE_CONFLICT');
   }
 
   return dataSource.transaction(async (manager) => {
