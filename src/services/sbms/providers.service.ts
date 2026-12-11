@@ -264,3 +264,84 @@ export async function getProviderStats(userId: string): Promise<unknown> {
     total_earnings_minor: earningsRows[0]?.total_earnings ?? 0,
   };
 }
+
+type QueryManager = { query(sql: string, params?: unknown[]): Promise<any> };
+
+/**
+ * Recompute avg_rating, rating_count, total_reviews from published client→provider reviews.
+ * Call inside the same transaction as INSERT INTO reviews.
+ */
+export async function recomputeProviderRatingStats(
+  manager: QueryManager,
+  providerProfileId: string,
+): Promise<void> {
+  await manager.query(
+    `UPDATE provider_profiles pp
+     SET
+       avg_rating = COALESCE((
+         SELECT ROUND(AVG(r.rating), 2)
+         FROM reviews r
+         INNER JOIN bookings b ON b.id = r.booking_id
+         WHERE b.provider_id = pp.id
+           AND r.is_published = 1
+       ), 0),
+       rating_count = COALESCE((
+         SELECT COUNT(*)
+         FROM reviews r
+         INNER JOIN bookings b ON b.id = r.booking_id
+         WHERE b.provider_id = pp.id
+           AND r.is_published = 1
+       ), 0),
+       total_reviews = COALESCE((
+         SELECT COUNT(*)
+         FROM reviews r
+         INNER JOIN bookings b ON b.id = r.booking_id
+         WHERE b.provider_id = pp.id
+           AND r.is_published = 1
+       ), 0),
+       -- keep rating_avg in sync if any legacy/query path still uses it
+       rating_avg = COALESCE((
+         SELECT ROUND(AVG(r.rating), 2)
+         FROM reviews r
+         INNER JOIN bookings b ON b.id = r.booking_id
+         WHERE b.provider_id = pp.id
+           AND r.is_published = 1
+       ), 0),
+       updated_at = NOW(3)
+     WHERE pp.id = ?`,
+    [providerProfileId],
+  );
+}
+
+/**
+ * Recompute total_bookings and completion_rate after a booking reaches completed/settled
+ * (or leaves that set). Call inside the same transaction as the status change.
+ */
+export async function recomputeProviderBookingStats(
+  manager: QueryManager,
+  providerProfileId: string,
+): Promise<void> {
+  await manager.query(
+    `UPDATE provider_profiles pp
+     SET
+       total_bookings = (
+         SELECT COUNT(*)
+         FROM bookings b
+         WHERE b.provider_id = pp.id
+           AND b.status IN ('completed', 'settled')
+       ),
+       completion_rate = COALESCE((
+         SELECT ROUND(
+           SUM(CASE WHEN b.status IN ('completed', 'settled') THEN 1 ELSE 0 END)
+           / NULLIF(SUM(CASE WHEN b.status IN (
+                'completed','settled','cancelled','no_show','declined','expired'
+              ) THEN 1 ELSE 0 END), 0)
+         , 3)
+         FROM bookings b
+         WHERE b.provider_id = pp.id
+       ), 0),
+       updated_at = NOW(3)
+     WHERE pp.id = ?`,
+    [providerProfileId],
+  );
+}
