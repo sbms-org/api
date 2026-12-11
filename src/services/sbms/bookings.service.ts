@@ -112,9 +112,11 @@ async function fetchBookingRow(
             pp.avg_rating AS provider_rating,
             s.title AS service_title,
             s.duration_min AS service_duration_min,
-            mp.name AS meeting_place_name
+            mp.name AS meeting_place_name,
+            cu.full_name AS client_name
      FROM bookings b
      JOIN provider_profiles pp ON pp.id = b.provider_id
+     JOIN users cu ON cu.id = b.client_id
      JOIN services s ON s.id = b.service_id
      LEFT JOIN meeting_places mp ON mp.id = b.meeting_place_id
      WHERE b.id = ? LIMIT 1`,
@@ -138,6 +140,7 @@ function shapeBooking(row: BookingRow, viewer: BookingViewer): Record<string, un
   return {
     id: row.id,
     client_id: row.client_id,
+    client_name: row.client_name || 'Client',
     provider: {
       id: row.provider_id,
       display_name: row.provider_display_name,
@@ -546,9 +549,11 @@ export async function listBookings(
             pp.avg_rating AS provider_rating,
             s.title AS service_title,
             s.duration_min AS service_duration_min,
-            mp.name AS meeting_place_name
+            mp.name AS meeting_place_name,
+            cu.full_name AS client_name
      FROM bookings b
      JOIN provider_profiles pp ON pp.id = b.provider_id
+     JOIN users cu ON cu.id = b.client_id
      JOIN services s ON s.id = b.service_id
      LEFT JOIN meeting_places mp ON mp.id = b.meeting_place_id
      ${where}

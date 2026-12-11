@@ -62,6 +62,7 @@ router.get('/kb-articles/:slug', SupportController.getKb);
 
 // Reviews
 router.get('/reviews/me', sbmsAuth, SupportController.myReviews);
+router.get('/me/reviews', sbmsAuth, SupportController.receivedReviews);
 router.post(
   '/reviews/:reviewId/report',
   ...reporter,
