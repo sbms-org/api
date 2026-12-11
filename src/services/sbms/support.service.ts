@@ -425,6 +425,27 @@ export async function listMyReviews(viewer: BookingViewer): Promise<unknown[]> {
   );
 }
 
+/**
+ * Reviews written about the signed-in user (the counterparty's feedback).
+ * Providers use this to see client ratings next to their work portfolio.
+ */
+export async function listReceivedReviews(viewer: BookingViewer): Promise<unknown[]> {
+  return dataSource.query(
+    `SELECT r.id, r.booking_id, r.reviewer_id, r.rating, r.comment,
+            r.is_published, r.created_at,
+            COALESCE(NULLIF(u.full_name, ''), 'Client') AS reviewer_name,
+            s.title AS service_title
+       FROM reviews r
+       JOIN users u ON u.id = r.reviewer_id
+       LEFT JOIN bookings b ON b.id = r.booking_id
+       LEFT JOIN services s ON s.id = b.service_id
+      WHERE r.reviewee_id = ? AND r.is_published = 1
+      ORDER BY r.created_at DESC
+      LIMIT 100`,
+    [viewer.id],
+  );
+}
+
 export async function reportReview(
   reviewId: string,
   viewer: BookingViewer,

@@ -86,6 +86,7 @@ function projectPost(post: Record<string, any>, media: unknown[], consent: Recor
     company_id: post.company_id,
     service_id: post.service_id,
     category_id: post.category_id,
+    booking_id: post.source_booking_id ?? null,
     type: post.source_booking_id ? 'verified_job' : 'sample',
     title_en: post.title_en,
     title_am: post.title_am,
@@ -159,6 +160,18 @@ export async function createWorkPost(
     }
     if (!['completed', 'settled'].includes(row.status)) {
       throw sbmsError('Only a completed booking can back a verified work post', 409, 'STATE_CONFLICT');
+    }
+    const existingPost = await dataSource.query(
+      `SELECT id FROM work_posts
+       WHERE source_booking_id = ? AND status <> 'removed' LIMIT 1`,
+      [input.bookingId],
+    );
+    if (existingPost.length) {
+      throw sbmsError(
+        'A work post already exists for this booking',
+        409,
+        'STATE_CONFLICT',
+      );
     }
     serviceId = serviceId ?? row.service_id;
     if (serviceId) {

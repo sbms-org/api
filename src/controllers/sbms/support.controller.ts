@@ -164,6 +164,12 @@ const SupportController = {
     } catch (err) { return next(err); }
   },
 
+  async receivedReviews(req: Request, res: Response, next: NextFunction) {
+    try {
+      return SbmsApiResponse.success(req, res, await SupportService.listReceivedReviews(viewer(req)));
+    } catch (err) { return next(err); }
+  },
+
   async reportReview(req: Request, res: Response, next: NextFunction) {
     try {
       return SbmsApiResponse.success(
