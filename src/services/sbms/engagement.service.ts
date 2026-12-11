@@ -723,8 +723,9 @@ export async function createBookingReview(
   if (!['completed', 'settled'].includes(booking.status)) {
     throw sbmsError('Only a completed booking can be reviewed', 409, 'STATE_CONFLICT');
   }
-  if (booking.client_id !== viewer.id && booking.provider_user_id !== viewer.id) {
-    throw sbmsError('Only the client or provider may review this booking', 403, 'FORBIDDEN');
+  // Reviews are client → provider only; providers do not rate clients.
+  if (booking.client_id !== viewer.id) {
+    throw sbmsError('Only the client may review this booking', 403, 'FORBIDDEN');
   }
   const finishedAt = booking.completed_at ?? booking.settled_at ?? booking.ends_at;
   const windowEnd = new Date(new Date(finishedAt).getTime() + 14 * 24 * 3600 * 1000);
@@ -738,8 +739,7 @@ export async function createBookingReview(
   if (existing.length) {
     throw sbmsError('You have already reviewed this booking', 409, 'STATE_CONFLICT');
   }
-  const revieweeId =
-    viewer.id === booking.client_id ? booking.provider_user_id : booking.client_id;
+  const revieweeId = booking.provider_user_id;
   const id = uuidv4();
   await dataSource.query(
     `INSERT INTO reviews (id, booking_id, reviewer_id, reviewee_id, rating, comment)
