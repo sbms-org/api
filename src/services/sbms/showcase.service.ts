@@ -167,7 +167,13 @@ export async function createWorkPost(
     }
   }
 
-  const status = input.status && POST_STATUSES.has(input.status) ? input.status : 'draft';
+  let status = input.status && POST_STATUSES.has(input.status) ? input.status : 'draft';
+  // A booking-backed post can never start published: publishing is gated on
+  // client consent, so create it in the consent-pending state instead of
+  // letting a caller bypass `publishWorkPost`.
+  if (input.bookingId && status === 'published') {
+    status = 'consent_pending';
+  }
   const id = uuidv4();
   await dataSource.query(
     `INSERT INTO work_posts
@@ -279,7 +285,8 @@ export async function listWorkPosts(filters: {
   }
   const limit = Math.min(Math.max(filters.limit ?? 20, 1), 100);
   const rows = await dataSource.query(
-    `SELECT wp.*, pp.display_name AS provider_display_name, pp.avg_rating AS provider_rating,
+    `SELECT wp.*, pp.id AS provider_id, pp.display_name AS provider_display_name,
+            pp.avg_rating AS provider_rating,
             pp.verification_level AS provider_verification_level
        FROM work_posts wp
        JOIN provider_profiles pp ON pp.user_id = wp.provider_user_id
@@ -340,6 +347,18 @@ export async function updateWorkPost(
   if (input.status !== undefined) {
     if (!POST_STATUSES.has(input.status)) {
       throw sbmsError('Invalid work post status', 400, 'VALIDATION_FAILED');
+    }
+    // Updating the status must not sidestep the consent gate used by
+    // `publishWorkPost`.
+    if (input.status === 'published' && post.source_booking_id) {
+      const consent = await latestConsent(dataSource, postId);
+      if (!consent || !['granted', 'limited'].includes(consent.decision)) {
+        throw sbmsError(
+          'Consent must be granted before publishing a verified job',
+          409,
+          'STATE_CONFLICT',
+        );
+      }
     }
     fields.push('status = ?');
     values.push(input.status);
