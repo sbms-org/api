@@ -8,9 +8,11 @@ import CatalogController from '../../controllers/sbms/catalog.controller';
 
 const router: Router = Router();
 
-// Public categories
+// Public categories and the curated service-type catalog
 router.get('/categories', CatalogController.listCategories);
 router.get('/categories/:id', CatalogController.getCategory);
+router.get('/service-types', CatalogController.listServiceTypes);
+router.get('/service-types/:id', CatalogController.getServiceType);
 
 // Admin category management
 router.post(
@@ -40,10 +42,10 @@ router.post(
   sbmsAuth,
   requirePermission('manage_profile_services'),
   sbmsValidate([
-    body('category_id').isString().notEmpty(),
-    body('title').isString().trim().notEmpty(),
-    body('base_price_minor').isInt({ min: 0 }),
-    body('duration_min').optional().isInt({ min: 1 }),
+    body('service_type_id').isUUID(),
+    body('category_id').optional().isUUID(),
+    body('base_price_minor').optional({ nullable: true }).isInt({ min: 0 }),
+    body('duration_min').optional({ nullable: true }).isInt({ min: 1 }),
     body('pricing_model').optional().isIn(['fixed', 'hourly', 'per_item', 'quote']),
     body('is_remote').optional().isBoolean(),
   ]),
@@ -54,8 +56,10 @@ router.patch(
   sbmsAuth,
   requirePermission('manage_profile_services'),
   sbmsValidate([
-    body('base_price_minor').optional().isInt({ min: 0 }),
-    body('duration_min').optional().isInt({ min: 1 }),
+    body('service_type_id').optional().isUUID(),
+    body('base_price_minor').optional({ nullable: true }).isInt({ min: 0 }),
+    body('duration_min').optional({ nullable: true }).isInt({ min: 1 }),
+    body('pricing_model').optional().isIn(['fixed', 'hourly', 'per_item', 'quote']),
     body('is_remote').optional().isBoolean(),
   ]),
   CatalogController.updateService,
