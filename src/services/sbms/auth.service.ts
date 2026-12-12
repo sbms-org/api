@@ -72,6 +72,40 @@ function generateOtp(): string {
   return String(crypto.randomInt(100000, 1000000));
 }
 
+/**
+ * True when the adapter for the requested channel has enough configuration to
+ * actually deliver a code. Registration uses a fixed code only while the
+ * channel it selected is unconfigured; once that channel's secrets are
+ * provided the normal random code path is used automatically.
+ */
+const OTP_PLACEHOLDER_VALUES = new Set([
+  'smtp.example.com',
+  'your-email@example.com',
+  'change_me',
+]);
+
+function otpValueConfigured(value: string): boolean {
+  return value !== '' && !OTP_PLACEHOLDER_VALUES.has(value);
+}
+
+function otpDeliveryConfigured(channel: OtpChannel): boolean {
+  if (channel === 'sms') {
+    const { providerHost, providerUsername, providerPassword, textFrom } = config.sms;
+    return (
+      otpValueConfigured(providerHost) &&
+      otpValueConfigured(providerUsername) &&
+      otpValueConfigured(providerPassword) &&
+      otpValueConfigured(textFrom)
+    );
+  }
+  const { host, user, pass } = config.smtp;
+  return (
+    otpValueConfigured(host) &&
+    otpValueConfigured(user) &&
+    otpValueConfigured(pass)
+  );
+}
+
 function isAtLeastEighteen(dateOfBirth: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dateOfBirth)) return false;
   const birthDate = new Date(`${dateOfBirth}T00:00:00.000Z`);
@@ -1703,7 +1737,11 @@ async function _insertOtp(
     );
   }
 
-  const code = generateOtp();
+  const useRegistrationFallback =
+    purpose === 'register' && !otpDeliveryConfigured(channel);
+  const code = useRegistrationFallback
+    ? config.otp.registrationFallbackCode
+    : generateOtp();
   const hash = await hashBcrypt(code);
   const id = uuidv4();
   const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
@@ -1714,6 +1752,14 @@ async function _insertOtp(
      VALUES (?, ?, ?, ?, ?, ?, ?, 0, 5, ?)`,
     [id, destination, identifier, channel, purpose, purpose, hash, expiresAt],
   );
+
+  if (useRegistrationFallback) {
+    logger.warn(
+      'OTP delivery is not configured; registration uses the fixed development code',
+      { channel, purpose },
+    );
+    return { otp_challenge_id: id, otp_expires_at: expiresAt.toISOString() };
+  }
 
   try {
     const subject = 'Your ServiceBook verification code';
