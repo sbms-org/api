@@ -938,10 +938,10 @@ Rows in §10.1, §10.7 and §10.8 that describe companies, broker or payment ope
 | `POST /me/availability/blocks` | `manage_profile_services` (own) | 10 | Manual block; fails if an active booking overlaps. |
 | `DELETE /me/availability/blocks/:blockId` | `manage_profile_services` (own) | 10 | Removes a manual block. |
 | `GET /me/ready-to-post` | `create_work_posts` (own) | 38 | Completed bookings within 30 days not yet posted. |
-| `GET /services` | `search_providers_browse_feed` (any) | 13, 17 | Filter by provider/category/price/mode. |
-| `POST /services` | `manage_profile_services` (own) | 13, 14 | Creates service; validates category/modes/pricing. |
-| `GET /services/:serviceId` | public | 13 | Public projection. |
-| `PATCH /services/:serviceId` | `manage_profile_services` (own) | 13, 14 | Requires `If-Match`; snapshots are not retroactive. |
+| `GET /services` | `search_providers_browse_feed` (any) | 13, 17 | Filter by provider/category/service type/price/mode. |
+| `POST /services` | `manage_profile_services` (own) | 13, 14 | Creates a listing from a curated `service_type_id`; price and duration are optional. |
+| `GET /services/:serviceId` | public | 13 | Public projection with bilingual catalog name and description. |
+| `PATCH /services/:serviceId` | `manage_profile_services` (own) | 13, 14 | Change service type, price, duration, or mode; snapshots are not retroactive. |
 | `DELETE /services/:serviceId` | `manage_profile_services` (own) | 13 | Soft delete; deactivates future booking. |
 | `POST /services/:serviceId/media` | `manage_profile_services` (own) | 13 | Attach completed uploads; max 10. |
 | `DELETE /services/:serviceId/media/:mediaId` | `manage_profile_services` (own) | 13 | Removes media and object. |
@@ -955,7 +955,9 @@ Rows in §10.1, §10.7 and §10.8 that describe companies, broker or payment ope
 | `POST /services/:serviceId/addons` | `manage_profile_services` (own) | 15 | Add-on CRUD. |
 | `PATCH /services/:serviceId/addons/:addonId` | `manage_profile_services` (own) | 15 | Price/duration. |
 | `DELETE /services/:serviceId/addons/:addonId` | `manage_profile_services` (own) | 15 | Soft delete. |
-| `GET /categories` | public | 16, 17 | Tree in requested locale. |
+| `GET /categories` | public | 16, 17 | Tree in requested locale, including an active service-type count. |
+| `GET /service-types` | public | 16, 17 | Curated bilingual service catalog; optional `category_id` filter. |
+| `GET /service-types/:serviceTypeId` | public | 16, 17 | One catalog entry with English and Amharic name and description. |
 | `POST /verifications` | `manage_profile_services` (own) | 11 | Submit document uploads + level requested. |
 | `GET /verifications/me` | `manage_profile_services` (own) | 11 | Status, history, rejection reason. |
 | `GET /me/badges` | `manage_profile_services` (own) | 11, 63 | Active badges and their rules. |

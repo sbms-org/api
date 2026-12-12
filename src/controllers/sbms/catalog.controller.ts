@@ -19,6 +19,20 @@ const CatalogController = {
     } catch (err) { return next(err); }
   },
 
+  async listServiceTypes(req: Request, res: Response, next: NextFunction) {
+    try {
+      return SbmsApiResponse.success(req, res, await CatalogService.listServiceTypes({
+        categoryId: queryString(req.query.category_id),
+      }));
+    } catch (err) { return next(err); }
+  },
+
+  async getServiceType(req: Request, res: Response, next: NextFunction) {
+    try {
+      return SbmsApiResponse.success(req, res, await CatalogService.getServiceType(String(req.params.id)));
+    } catch (err) { return next(err); }
+  },
+
   async createCategory(req: Request, res: Response, next: NextFunction) {
     try {
       const { slug, name_en, name_am, parent_id, icon_url, sort_order } = req.body;
@@ -50,6 +64,7 @@ const CatalogController = {
       return SbmsApiResponse.success(req, res, await CatalogService.listServices({
         categoryId: queryString(req.query.category_id),
         providerId: queryString(req.query.provider_id),
+        serviceTypeId: queryString(req.query.service_type_id),
         isRemote: queryString(req.query.is_remote),
         minPrice: queryString(req.query.min_price),
         maxPrice: queryString(req.query.max_price),
@@ -76,16 +91,15 @@ const CatalogController = {
         return SbmsApiResponse.error(req, res, 400, 'NO_PROVIDER_PROFILE', 'Provider profile required');
       }
       const {
-        category_id, title, description, pricing_model,
+        category_id, service_type_id, pricing_model,
         base_price_minor, duration_min, is_remote,
       } = req.body;
       return SbmsApiResponse.success(
         req,
         res,
         await CatalogService.createService(ppRows[0].id, {
+          serviceTypeId: service_type_id,
           categoryId: category_id,
-          title,
-          description,
           pricingModel: pricing_model,
           basePriceMinor: base_price_minor,
           durationMin: duration_min,
@@ -98,13 +112,18 @@ const CatalogController = {
 
   async updateService(req: Request, res: Response, next: NextFunction) {
     try {
-      const { title, description, base_price_minor, duration_min, is_remote, category_id } = req.body;
+      const {
+        service_type_id, base_price_minor, duration_min, is_remote, pricing_model,
+      } = req.body;
       return SbmsApiResponse.success(req, res, await CatalogService.updateService(
         String(req.params.id),
         req.sbmsUser!.id,
         {
-          title, description, basePriceMinor: base_price_minor,
-          durationMin: duration_min, isRemote: is_remote, categoryId: category_id,
+          serviceTypeId: service_type_id,
+          basePriceMinor: base_price_minor,
+          durationMin: duration_min,
+          isRemote: is_remote,
+          pricingModel: pricing_model,
         },
       ));
     } catch (err) { return next(err); }
