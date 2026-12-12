@@ -204,6 +204,23 @@ function buildConfig() {
     sms: {
       apiKey: str('SMS_API_KEY', ''),
       senderId: str('SMS_SENDER_ID', ''),
+      /** SMTP-to-SMS gateway used by the current OTP delivery adapter. */
+      providerHost: str('SMS_PROVIDER_HOST', ''),
+      providerPort: num('SMS_PROVIDER_PORT', 587),
+      providerUsername: str('SMS_PROVIDER_USERNAME', ''),
+      providerPassword: str('SMS_PROVIDER_PASSWORD', ''),
+      textFrom: str('SMS_TEXT_FROM', ''),
+    },
+
+    otp: {
+      /**
+       * Fixed registration code used only while the channel selected at
+       * registration has no real delivery credentials (SMTP for email, the
+       * SMS gateway for phone). As soon as that channel is configured,
+       * registration switches to a random code and this fallback is no longer
+       * accepted.
+       */
+      registrationFallbackCode: str('OTP_REGISTRATION_FALLBACK_CODE', '123456'),
     },
 
     firebase: {
