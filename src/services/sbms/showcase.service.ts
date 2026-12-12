@@ -514,25 +514,7 @@ export async function requestConsent(
     throw sbmsError('Consent must be requested from the booking client', 400, 'VALIDATION_FAILED');
   }
 
-  // return dataSource.transaction(async (manager) => {
-  //   const previous = await latestConsent(manager, postId);
-  //   if (hasCurrentConsent(post, previous)) {
-  //     throw sbmsError('Consent is already granted for this version', 409, 'STATE_CONFLICT');
-  //   }
-  //   const id = uuidv4();
-  //   await manager.query(
-  //     `INSERT INTO consent_records
-  //        (id, post_id, client_id, booking_id, decision, supersedes_id, method, expires_at)
-  //      VALUES (?, ?, ?, ?, 'pending', ?, 'in_app', ?)`,
-  //     [id, postId, clientId, post.source_booking_id, previous?.id ?? null, input.expiresAt ?? null],
-  //   );
-  //   await manager.query(
-  //     `UPDATE work_posts SET status = 'consent_requested', updated_at = NOW(3) WHERE id = ?`,
-  //     [postId],
-  //   );
-  //   return getConsent(id, viewer);
-  // });
-    const consentId = uuidv4();
+  const consentId = uuidv4();
 
   await dataSource.transaction(async (manager) => {
     const previous = await latestConsent(manager, postId);
@@ -761,7 +743,7 @@ async function appendConsentDecision(
   }
 
   const id = uuidv4();
-  return dataSource.transaction(async (manager) => {
+  await dataSource.transaction(async (manager) => {
     await manager.query(
       `INSERT INTO consent_records
          (id, post_id, client_id, booking_id, decision, supersedes_id, method, expires_at)
@@ -791,8 +773,11 @@ async function appendConsentDecision(
         [consent.post_id],
       );
     }
-    return getConsent(id, viewer);
   });
+
+  // Read after commit: the new row is not visible to other pool connections
+  // until the transaction has committed.
+  return getConsent(id, viewer);
 }
 
 export async function decideConsent(
@@ -816,9 +801,9 @@ export async function withdrawConsent(
     throw sbmsError('Only the client of this booking may withdraw consent', 403, 'FORBIDDEN');
   }
   const consent = rows[0];
-  
+
   const id = uuidv4();
-  return dataSource.transaction(async (manager) => {
+  await dataSource.transaction(async (manager) => {
     await manager.query(
       `INSERT INTO consent_records
          (id, post_id, client_id, booking_id, decision, supersedes_id, method)
@@ -829,8 +814,10 @@ export async function withdrawConsent(
       `UPDATE work_posts SET status = 'consent_revoked', updated_at = NOW(3) WHERE id = ?`,
       [consent.post_id],
     );
-    return getConsent(id, viewer);
   });
+
+  // Read after commit so the just-inserted revocation row is visible.
+  return getConsent(id, viewer);
 }
 
 interface ConsentQrPayload {
