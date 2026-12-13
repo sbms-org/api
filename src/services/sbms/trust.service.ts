@@ -11,6 +11,7 @@ import { dataSource } from '../../configurations/db.config';
 import { sbmsError } from '../../utils/sbms-errors';
 import { recordActivity } from '../../utils/sbms-activity';
 import { BookingViewer } from './bookings.service';
+import { createNotification } from './notifications.service';
 import { suspendUser, unsuspendUser } from './users.service';
 
 interface QueryManager {
@@ -322,6 +323,18 @@ export async function suspendAccount(
     );
   });
   await suspendUser(userId);
+
+  // `security` bypasses quiet hours; a suspension must reach the account.
+  void createNotification({
+    userId,
+    type: 'security',
+    titleEn: 'Account suspended',
+    titleAm: 'መለያ ተቆልፏል',
+    bodyEn: `Your account was suspended: ${reason}`,
+    bodyAm: `መለያዎ ተቆልፏል፦ ${reason}`,
+    data: { path: '/support' },
+  }).catch(() => undefined);
+
   return { user_id: userId, status: 'suspended' };
 }
 
@@ -336,6 +349,17 @@ export async function unsuspendAccount(
     [viewer.id, userId],
   );
   await unsuspendUser(userId);
+
+  void createNotification({
+    userId,
+    type: 'security',
+    titleEn: 'Account restored',
+    titleAm: 'መለያ ተመልሷል',
+    bodyEn: 'Your account suspension was lifted. You can sign in again.',
+    bodyAm: 'የመለያዎ እገዳ ተነስቷል። እንደገና መግባት ይችላሉ።',
+    data: { path: '/notifications' },
+  }).catch(() => undefined);
+
   return { user_id: userId, status: 'active' };
 }
 
