@@ -11,8 +11,10 @@
 
 import { v4 as uuidv4 } from 'uuid';
 import { dataSource } from '../../configurations/db.config';
+import logger from '../../configurations/logger';
 import { sbmsError } from '../../utils/sbms-errors';
 import { withIdempotency } from '../../utils/sbms-idempotency';
+import { notifyUsers } from './notifications.service';
 
 export interface BookingViewer {
   id: string;
@@ -187,6 +189,52 @@ function shapeBooking(row: BookingRow, viewer: BookingViewer): Record<string, un
     created_at: row.created_at,
     updated_at: row.updated_at,
   };
+}
+
+export async function notifyBookingParties(
+  bookingId: string,
+  actorId: string,
+  payload: {
+    type: string;
+    titleEn: string;
+    titleAm: string;
+    bodyEn: string;
+    bodyAm: string;
+    extra?: Record<string, unknown>;
+  },
+): Promise<void> {
+  try {
+    const rows = await dataSource.query(
+      `SELECT client_id, provider_user_id, assigned_staff_id, broker_id, status
+       FROM bookings WHERE id = ? LIMIT 1`,
+      [bookingId],
+    );
+    if (!rows.length) return;
+    const row = rows[0];
+    const recipients = [
+      row.client_id,
+      row.provider_user_id,
+      row.assigned_staff_id,
+      row.broker_id,
+    ].filter((id): id is string => Boolean(id) && id !== actorId);
+
+    await notifyUsers(recipients, {
+      type: payload.type,
+      titleEn: payload.titleEn,
+      titleAm: payload.titleAm,
+      bodyEn: payload.bodyEn,
+      bodyAm: payload.bodyAm,
+      data: {
+        booking_id: bookingId,
+        status: row.status,
+        path: `/bookings/${bookingId}`,
+        ...(payload.extra ?? {}),
+      },
+    });
+  } catch (error) {
+    // Notifications are best-effort and must never fail a booking transition.
+    logger.warn('Booking notification failed', error);
+  }
 }
 
 async function assertViewerCanSee(
@@ -481,7 +529,20 @@ export async function createBooking(
       );
       return booking;
     },
-  }).then((result) => ({ booking: result.value, replayed: result.replayed }));
+  }).then((result) => {
+    if (!result.replayed) {
+      const booking = result.value as Record<string, any>;
+      const serviceTitle = booking.service?.title ?? 'a service';
+      void notifyBookingParties(String(booking.id ?? ''), viewer.id, {
+        type: 'booking',
+        titleEn: 'New booking request',
+        titleAm: 'አዲስ የቦታ ማስያዝ ጥያቄ',
+        bodyEn: `${booking.client_name ?? 'A client'} requested ${serviceTitle}.`,
+        bodyAm: `${booking.client_name ?? 'ደንበኛ'} ${serviceTitle} ጠይቀዋል።`,
+      });
+    }
+    return { booking: result.value, replayed: result.replayed };
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -633,7 +694,7 @@ export async function createOffer(
     throw sbmsError('amount_minor must be a positive integer', 400, 'VALIDATION_FAILED');
   }
 
-  return dataSource.transaction(async (manager) => {
+  const offer = await dataSource.transaction(async (manager) => {
     const row = await assertViewerCanSee(manager, bookingId, viewer);
     if (!['requested', 'offered'].includes(row.status)) {
       throw sbmsError('Offers are only allowed before confirmation', 409, 'STATE_CONFLICT');
@@ -698,6 +759,17 @@ export async function createOffer(
     );
     return offers[0];
   });
+
+  void notifyBookingParties(bookingId, viewer.id, {
+    type: 'offer',
+    titleEn: 'New offer',
+    titleAm: 'አዲስ ቅናሽ',
+    bodyEn: 'A new price offer was sent for your booking.',
+    bodyAm: 'ለቦታ ማስያዝዎ አዲስ የዋጋ ቅናሽ ተልኳል።',
+    extra: { offer_id: String(offer.id ?? '') },
+  });
+
+  return offer;
 }
 
 export async function listOffers(
@@ -726,7 +798,7 @@ export async function acceptOffer(
   bookingId: string,
   offerId: string,
 ): Promise<unknown> {
-  return dataSource.transaction(async (manager) => {
+  const booking = await dataSource.transaction(async (manager) => {
     const row = await fetchBookingRow(manager, bookingId);
     const isClientSide = row.client_id === viewer.id || row.broker_id === viewer.id;
     if (!isClientSide && !isPlatform(viewer)) {
@@ -772,6 +844,17 @@ export async function acceptOffer(
 
     return shapeBooking(await fetchBookingRow(manager, bookingId), viewer);
   });
+
+  void notifyBookingParties(bookingId, viewer.id, {
+    type: 'booking',
+    titleEn: 'Offer accepted',
+    titleAm: 'ቅናሽ ተቀባይነት አግኝቷል',
+    bodyEn: 'Your price offer was accepted and the booking is confirmed.',
+    bodyAm: 'የዋጋ ቅናሽዎ ተቀባይነት አግኝቷል፤ ቦታ ማስያዙ ተረጋግጧል።',
+    extra: { offer_id: offerId },
+  });
+
+  return booking;
 }
 
 export async function rejectOffer(
@@ -779,7 +862,7 @@ export async function rejectOffer(
   bookingId: string,
   offerId: string,
 ): Promise<unknown> {
-  return dataSource.transaction(async (manager) => {
+  const result = await dataSource.transaction(async (manager) => {
     const row = await fetchBookingRow(manager, bookingId);
     const isClientSide = row.client_id === viewer.id || row.broker_id === viewer.id;
     if (!isClientSide && !isPlatform(viewer)) {
@@ -807,6 +890,17 @@ export async function rejectOffer(
     }
     return { id: offerId, status: 'rejected' };
   });
+
+  void notifyBookingParties(bookingId, viewer.id, {
+    type: 'offer',
+    titleEn: 'Offer declined',
+    titleAm: 'ቅናሽ ውድቅ ተደርጓል',
+    bodyEn: 'A price offer was declined.',
+    bodyAm: 'የዋጋ ቅናሽ ውድቅ ተደርጓል።',
+    extra: { offer_id: offerId },
+  });
+
+  return result;
 }
 
 export async function withdrawOffer(
@@ -840,6 +934,15 @@ export async function withdrawOffer(
       await appendHistory(manager, bookingId, 'offered', 'requested', viewer.id, 'offer withdrawn');
     }
   });
+
+  void notifyBookingParties(bookingId, viewer.id, {
+    type: 'offer',
+    titleEn: 'Offer withdrawn',
+    titleAm: 'ቅናሽ ተነስቷል',
+    bodyEn: 'A price offer was withdrawn.',
+    bodyAm: 'የዋጋ ቅናሽ ተነስቷል።',
+    extra: { offer_id: offerId },
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -869,7 +972,7 @@ async function transitionProviderSide(
   to: string,
   reason?: string,
 ): Promise<unknown> {
-  return dataSource.transaction(async (manager) => {
+  const booking = await dataSource.transaction(async (manager) => {
     const row = await fetchBookingRow(manager, bookingId);
     await assertProviderSide(manager, row, viewer);
     if (!from.includes(row.status)) {
@@ -883,6 +986,21 @@ async function transitionProviderSide(
     await appendHistory(manager, bookingId, row.status, to, viewer.id, reason ?? null);
     return shapeBooking(await fetchBookingRow(manager, bookingId), viewer);
   });
+
+  const confirmed = to === 'confirmed';
+  void notifyBookingParties(bookingId, viewer.id, {
+    type: 'booking',
+    titleEn: confirmed ? 'Booking confirmed' : 'Booking declined',
+    titleAm: confirmed ? 'ቦታ ማስያዝ ተረጋግጧል' : 'ቦታ ማስያዝ ውድቅ ተደርጓል',
+    bodyEn: confirmed
+      ? 'The provider confirmed your booking.'
+      : 'The provider declined your booking request.',
+    bodyAm: confirmed
+      ? 'አገልግሎት ሰጪው ቦታ ማስያዝዎን አረጋግጧል።'
+      : 'አገልግሎት ሰጪው የቦታ ማስያዝ ጥያቄዎን ውድቅ አድርጓል።',
+  });
+
+  return booking;
 }
 
 export async function cancelBooking(
@@ -890,7 +1008,7 @@ export async function cancelBooking(
   bookingId: string,
   reason?: string,
 ): Promise<unknown> {
-  return dataSource.transaction(async (manager) => {
+  const booking = await dataSource.transaction(async (manager) => {
     const row = await fetchBookingRow(manager, bookingId);
     const party = isParty(row, viewer.id);
     if (!party && !isPlatform(viewer)) {
@@ -910,6 +1028,17 @@ export async function cancelBooking(
     await appendHistory(manager, bookingId, row.status, 'cancelled', viewer.id, reason ?? null);
     return shapeBooking(await fetchBookingRow(manager, bookingId), viewer);
   });
+
+  void notifyBookingParties(bookingId, viewer.id, {
+    type: 'booking',
+    titleEn: 'Booking cancelled',
+    titleAm: 'ቦታ ማስያዝ ተሰርዟል',
+    bodyEn: 'A booking was cancelled.',
+    bodyAm: 'ቦታ ማስያዝ ተሰርዟል።',
+    extra: reason ? { reason } : undefined,
+  });
+
+  return booking;
 }
 
 export async function rescheduleBooking(
@@ -917,7 +1046,7 @@ export async function rescheduleBooking(
   bookingId: string,
   input: { startsAt: string; endsAt?: string },
 ): Promise<unknown> {
-  return dataSource.transaction(async (manager) => {
+  const booking = await dataSource.transaction(async (manager) => {
     const row = await fetchBookingRow(manager, bookingId);
     const party = isParty(row, viewer.id);
     if (!party && !isPlatform(viewer)) {
@@ -952,6 +1081,17 @@ export async function rescheduleBooking(
     });
     return shapeBooking(await fetchBookingRow(manager, bookingId), viewer);
   });
+
+  void notifyBookingParties(bookingId, viewer.id, {
+    type: 'booking',
+    titleEn: 'Booking rescheduled',
+    titleAm: 'የቦታ ማስያዝ ጊዜ ተቀይሯል',
+    bodyEn: 'The booking time was changed.',
+    bodyAm: 'የቦታ ማስያዙ ጊዜ ተቀይሯል።',
+    extra: { starts_at: input.startsAt },
+  });
+
+  return booking;
 }
 
 export async function markNoShow(
@@ -959,7 +1099,7 @@ export async function markNoShow(
   bookingId: string,
   reason?: string,
 ): Promise<unknown> {
-  return dataSource.transaction(async (manager) => {
+  const booking = await dataSource.transaction(async (manager) => {
     const row = await fetchBookingRow(manager, bookingId);
     await assertProviderSide(manager, row, viewer);
     if (row.status !== 'confirmed') {
@@ -990,4 +1130,14 @@ export async function markNoShow(
     await appendHistory(manager, bookingId, 'confirmed', 'no_show', viewer.id, reason ?? null);
     return shapeBooking(await fetchBookingRow(manager, bookingId), viewer);
   });
+
+  void notifyBookingParties(bookingId, viewer.id, {
+    type: 'booking',
+    titleEn: 'Booking marked no-show',
+    titleAm: 'ቦታ ማስያዝ እንዳልተከናወነ ተመዝግቧል',
+    bodyEn: 'The provider marked the booking as a no-show.',
+    bodyAm: 'አገልግሎት ሰጪው ቦታ ማስያዙ እንዳልተከናወነ መዝግቧል።',
+  });
+
+  return booking;
 }

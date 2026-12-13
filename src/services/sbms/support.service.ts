@@ -10,6 +10,7 @@ import { dataSource } from '../../configurations/db.config';
 import { sbmsError } from '../../utils/sbms-errors';
 import { recordActivity } from '../../utils/sbms-activity';
 import { BookingViewer } from './bookings.service';
+import { notifyPlatformStaff, notifyUsers } from './notifications.service';
 
 interface QueryManager {
   query(sql: string, params?: unknown[]): Promise<any>;
@@ -114,6 +115,16 @@ export async function createIssue(
       dueAt,
     ],
   );
+
+  void notifyPlatformStaff({
+    type: 'issue',
+    titleEn: 'New support issue',
+    titleAm: 'አዲስ የድጋፍ ጉዳይ',
+    bodyEn: input.title,
+    bodyAm: input.title,
+    data: { issue_id: id, path: `/issues/${id}` },
+  }).catch(() => undefined);
+
   return getIssue(id, viewer);
 }
 
@@ -186,7 +197,7 @@ export async function updateIssue(
   input: { status?: string; priority?: string; assignedTo?: string; dueAt?: string },
 ): Promise<unknown> {
   if (!isPlatform(viewer)) throw sbmsError('Forbidden', 403, 'FORBIDDEN');
-  await loadIssue(dataSource, issueId);
+  const issue = await loadIssue(dataSource, issueId);
 
   const fields: string[] = [];
   const values: unknown[] = [];
@@ -226,6 +237,18 @@ export async function updateIssue(
       due_at: input.dueAt,
     },
   });
+
+  if (issue.reporter_id !== viewer.id) {
+    void notifyUsers([issue.reporter_id], {
+      type: 'issue',
+      titleEn: 'Support issue updated',
+      titleAm: 'የድጋፍ ጉዳይ ተዘምኗል',
+      bodyEn: `Your issue "${issue.title}" was updated.`,
+      bodyAm: `ጉዳይዎ "${issue.title}" ተዘምኗል።`,
+      data: { issue_id: issueId, path: `/support/${issueId}` },
+    }).catch(() => undefined);
+  }
+
   return getIssue(issueId, viewer);
 }
 
@@ -270,6 +293,42 @@ export async function postIssueMessage(
     'SELECT id, sender_id, content, is_internal, created_at FROM issue_messages WHERE id = ?',
     [id],
   );
+
+  if (input.visibility !== 'internal') {
+    const preview = input.content.trim().slice(0, 120);
+    if (isPlatform(viewer)) {
+      if (issue.reporter_id !== viewer.id) {
+        void notifyUsers([issue.reporter_id], {
+          type: 'issue',
+          titleEn: 'Support replied',
+          titleAm: 'ድጋፍ መልስ ሰጥቷል',
+          bodyEn: preview,
+          bodyAm: preview,
+          data: { issue_id: issueId, path: `/support/${issueId}` },
+        }).catch(() => undefined);
+      }
+    } else {
+      void notifyPlatformStaff({
+        type: 'issue',
+        titleEn: 'New support reply',
+        titleAm: 'አዲስ የድጋፍ መልስ',
+        bodyEn: preview,
+        bodyAm: preview,
+        data: { issue_id: issueId, path: `/issues/${issueId}` },
+      }).catch(() => undefined);
+      if (issue.assigned_to && issue.assigned_to !== viewer.id) {
+        void notifyUsers([issue.assigned_to], {
+          type: 'issue',
+          titleEn: 'New support reply',
+          titleAm: 'አዲስ የድጋፍ መልስ',
+          bodyEn: preview,
+          bodyAm: preview,
+          data: { issue_id: issueId, path: `/issues/${issueId}` },
+        }).catch(() => undefined);
+      }
+    }
+  }
+
   return rows[0];
 }
 
@@ -279,7 +338,7 @@ export async function resolveIssue(
   input: { outcome: string; note?: string; refundAmountMinor?: number },
 ): Promise<unknown> {
   if (!isPlatform(viewer)) throw sbmsError('Forbidden', 403, 'FORBIDDEN');
-  await loadIssue(dataSource, issueId);
+  const issue = await loadIssue(dataSource, issueId);
   if (!['resolved', 'refund', 'partial_refund', 'warning', 'suspension'].includes(input.outcome)) {
     throw sbmsError('Invalid outcome', 400, 'VALIDATION_FAILED');
   }
@@ -321,6 +380,16 @@ export async function resolveIssue(
       ],
     );
   });
+
+  void notifyUsers([issue.reporter_id], {
+    type: 'issue',
+    titleEn: 'Support issue resolved',
+    titleAm: 'የድጋፍ ጉዳይ ተፈትቷል',
+    bodyEn: `Your issue "${issue.title}" was resolved (${input.outcome}).`,
+    bodyAm: `ጉዳይዎ "${issue.title}" ተፈትቷል (${input.outcome})።`,
+    data: { issue_id: issueId, path: `/support/${issueId}` },
+  }).catch(() => undefined);
+
   return getIssue(issueId, viewer);
 }
 
@@ -336,6 +405,18 @@ export async function closeIssue(
     `UPDATE issues SET status = 'closed', updated_at = NOW(3) WHERE id = ?`,
     [issueId],
   );
+
+  if (issue.reporter_id !== viewer.id) {
+    void notifyUsers([issue.reporter_id], {
+      type: 'issue',
+      titleEn: 'Support issue closed',
+      titleAm: 'የድጋፍ ጉዳይ ተዘግቷል',
+      bodyEn: `Your issue "${issue.title}" was closed.`,
+      bodyAm: `ጉዳይዎ "${issue.title}" ተዘግቷል።`,
+      data: { issue_id: issueId, path: `/support/${issueId}` },
+    }).catch(() => undefined);
+  }
+
   return getIssue(issueId, viewer);
 }
 
@@ -354,6 +435,16 @@ export async function reopenIssue(
     `UPDATE issues SET status = 'reopened', updated_at = NOW(3) WHERE id = ?`,
     [issueId],
   );
+
+  void notifyPlatformStaff({
+    type: 'issue',
+    titleEn: 'Support issue reopened',
+    titleAm: 'የድጋፍ ጉዳይ ተከፍቷል',
+    bodyEn: `Issue "${issue.title}" was reopened by the reporter.`,
+    bodyAm: `ጉዳይ "${issue.title}" በአቅራቢው ተከፍቷል።`,
+    data: { issue_id: issueId, path: `/issues/${issueId}` },
+  }).catch(() => undefined);
+
   return getIssue(issueId, viewer);
 }
 

@@ -9,6 +9,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { dataSource } from '../../configurations/db.config';
 import { sbmsError } from '../../utils/sbms-errors';
 import { BookingViewer } from './bookings.service';
+import { createNotification, notifyUsers, unreadNotificationCount } from './notifications.service';
 
 interface QueryManager {
   query(sql: string, params?: unknown[]): Promise<any>;
@@ -211,7 +212,59 @@ export async function postMessage(
      FROM messages WHERE id = ?`,
     [id],
   );
+
+  void notifyConversation(conversationId, viewer.id, input.content);
+
   return rows[0];
+}
+
+/**
+ * Notify the other participants of a conversation. Muted participants are
+ * filtered out here, so a muted chat stays quiet in both the inbox and push.
+ */
+async function notifyConversation(
+  conversationId: string,
+  senderId: string,
+  content?: string,
+): Promise<void> {
+  try {
+    const context = await dataSource.query(
+      'SELECT booking_id, type FROM conversations WHERE id = ? LIMIT 1',
+      [conversationId],
+    );
+    const participants = await dataSource.query(
+      `SELECT cp.user_id, cp.muted_until
+       FROM conversation_participants cp
+       WHERE cp.conversation_id = ? AND cp.user_id <> ?
+         AND (cp.muted_until IS NULL OR cp.muted_until <= NOW(3))`,
+      [conversationId, senderId],
+    );
+    const sender = await dataSource.query(
+      'SELECT full_name FROM users WHERE id = ? LIMIT 1',
+      [senderId],
+    );
+    const senderName = sender[0]?.full_name ?? 'Someone';
+    const bookingId = context[0]?.booking_id ?? null;
+    const preview = (content ?? '').trim().slice(0, 120);
+
+    await notifyUsers(
+      participants.map((row: { user_id: string }) => row.user_id),
+      {
+        type: 'message',
+        titleEn: `New message from ${senderName}`,
+        titleAm: `ከ${senderName} አዲስ መልእክት`,
+        bodyEn: preview || 'You received a new message.',
+        bodyAm: preview || 'አዲስ መልእክት ደርሶዎታል።',
+        data: {
+          conversation_id: conversationId,
+          ...(bookingId ? { booking_id: bookingId, path: `/bookings/${bookingId}` } : {}),
+        },
+      },
+    );
+  } catch (error) {
+    // Messaging must still succeed if notification storage fails.
+    console.warn('Message notification failed', error);
+  }
 }
 
 export async function markRead(
@@ -292,6 +345,17 @@ export async function createContactShareRequest(
     [id, bookingId, viewer.id, recipientId],
   );
   const rows = await dataSource.query('SELECT * FROM contact_share_consents WHERE id = ?', [id]);
+
+  void createNotification({
+    userId: recipientId,
+    type: 'consent',
+    titleEn: 'Contact share request',
+    titleAm: 'የመገኛ መረጃ ማጋራት ጥያቄ',
+    bodyEn: 'The other booking party asked to share contact details.',
+    bodyAm: 'ሌላው የቦታ ማስያዝ ወገን የመገኛ መረጃ ለማጋራት ጠይቋል።',
+    data: { booking_id: bookingId, request_id: id, path: '/consents' },
+  }).catch(() => undefined);
+
   return rows[0];
 }
 
@@ -329,7 +393,48 @@ export async function decideContactShare(
       `SELECT id, full_name, phone FROM users WHERE id IN (?, ?)`,
       [request.sharer_id, request.recipient_id],
     );
+    const otherParty =
+      viewer.id === request.recipient_id ? request.sharer_id : request.recipient_id;
+    void createNotification({
+      userId: otherParty,
+      type: 'consent',
+      titleEn: status === 'granted' ? 'Contact request accepted' : 'Contact request declined',
+      titleAm: status === 'granted' ? 'የመገኛ መረጃ ጥያቄ ተቀባይነት አግኝቷል' : 'የመገኛ መረጃ ጥያቄ ውድቅ ተደርጓል',
+      bodyEn:
+        status === 'granted'
+          ? 'The other booking party shared their contact details.'
+          : 'The other booking party declined to share contact details.',
+      bodyAm:
+        status === 'granted'
+          ? 'ሌላው የቦታ ማስያዝ ወገን የመገኛ መረጃውን አጋርቷል።'
+          : 'ሌላው የቦታ ማስያዝ ወገን የመገኛ መረጃ ለማጋራት ፈቃደኛ አልሆነም።',
+      data: { request_id: requestId, booking_id: request.booking_id, path: '/consents' },
+    }).catch(() => undefined);
     return { ...updated, contacts: users };
+  }
+  if (status === 'revoked') {
+    const otherParty =
+      viewer.id === request.sharer_id ? request.recipient_id : request.sharer_id;
+    void createNotification({
+      userId: otherParty,
+      type: 'consent',
+      titleEn: 'Contact sharing revoked',
+      titleAm: 'የመገኛ መረጃ ማጋራት ተሰርዟል',
+      bodyEn: 'Shared contact details are no longer available.',
+      bodyAm: 'የተጋራው የመገኛ መረጃ ከእንግዲህ አይገኝም።',
+      data: { request_id: requestId, booking_id: request.booking_id, path: '/consents' },
+    }).catch(() => undefined);
+  }
+  if (status === 'denied') {
+    void createNotification({
+      userId: request.sharer_id,
+      type: 'consent',
+      titleEn: 'Contact request declined',
+      titleAm: 'የመገኛ መረጃ ጥያቄ ውድቅ ተደርጓል',
+      bodyEn: 'The other booking party declined to share contact details.',
+      bodyAm: 'ሌላው የቦታ ማስያዝ ወገን የመገኛ መረጃ ለማጋራት ፈቃደኛ አልሆነም።',
+      data: { request_id: requestId, booking_id: request.booking_id, path: '/consents' },
+    }).catch(() => undefined);
   }
   return updated;
 }
@@ -351,7 +456,14 @@ export async function listNotifications(
      ORDER BY created_at DESC LIMIT ?`,
     [...params, limit + 1],
   );
-  const page = rows.slice(0, limit);
+  const page = rows.slice(0, limit).map((row: Record<string, unknown>) => {
+    if (typeof row.data !== 'string') return row;
+    try {
+      return { ...row, data: JSON.parse(row.data) };
+    } catch {
+      return { ...row, data: null };
+    }
+  });
   return {
     items: page,
     next_cursor: rows.length > limit ? page[page.length - 1].created_at : null,
@@ -373,6 +485,12 @@ export async function markNotificationRead(
   );
   const updated = await dataSource.query('SELECT * FROM notifications WHERE id = ?', [notificationId]);
   return updated[0];
+}
+
+export async function getUnreadNotificationCount(
+  viewer: BookingViewer,
+): Promise<{ count: number }> {
+  return { count: await unreadNotificationCount(viewer.id) };
 }
 
 export async function markAllNotificationsRead(viewer: BookingViewer): Promise<unknown> {

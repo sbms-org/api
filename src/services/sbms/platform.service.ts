@@ -11,6 +11,7 @@ import { dataSource } from '../../configurations/db.config';
 import { sbmsError } from '../../utils/sbms-errors';
 import { SUPPORT_ACTIVITY_ENTITY_TYPES } from '../../utils/sbms-activity';
 import { BookingViewer } from './bookings.service';
+import { createNotification } from './notifications.service';
 
 const PLATFORM_ROLES = new Set(['support_agent', 'administrator']);
 
@@ -390,6 +391,25 @@ export async function decideVerification(
       [verification.user_id],
     );
   }
+
+  void createNotification({
+    userId: verification.user_id,
+    type: 'verification',
+    titleEn: approve ? 'Verification approved' : 'Verification rejected',
+    titleAm: approve ? 'ማረጋገጫ ተቀባይነት አግኝቷል' : 'ማረጋገጫ ውድቅ ተደርጓል',
+    bodyEn: approve
+      ? 'Your provider verification was approved.'
+      : `Your provider verification was rejected${
+          input.rejectionReason ? `: ${input.rejectionReason}` : '.'
+        }`,
+    bodyAm: approve
+      ? 'የአገልግሎት ሰጪ ማረጋገጫዎ ተቀባይነት አግኝቷል።'
+      : `የአገልግሎት ሰጪ ማረጋገጫዎ ውድቅ ተደርጓል${
+          input.rejectionReason ? `: ${input.rejectionReason}` : '።'
+        }`,
+    data: { verification_id: verificationId, path: '/provider/verification' },
+  }).catch(() => undefined);
+
   return getVerification(verificationId);
 }
 

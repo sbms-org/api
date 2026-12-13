@@ -153,6 +153,16 @@ const CommunicationController = {
     } catch (err) { return next(err); }
   },
 
+  async unreadCount(req: Request, res: Response, next: NextFunction) {
+    try {
+      return SbmsApiResponse.success(
+        req,
+        res,
+        await CommunicationService.getUnreadNotificationCount(viewer(req)),
+      );
+    } catch (err) { return next(err); }
+  },
+
   async readNotification(req: Request, res: Response, next: NextFunction) {
     try {
       return SbmsApiResponse.success(

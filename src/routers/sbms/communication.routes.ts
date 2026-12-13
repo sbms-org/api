@@ -53,6 +53,7 @@ router.post('/contact-share-requests/:requestId/decline', sbmsAuth, Communicatio
 router.post('/contact-share-requests/:requestId/revoke', sbmsAuth, CommunicationController.decideContactShare);
 
 router.get('/notifications', sbmsAuth, CommunicationController.listNotifications);
+router.get('/notifications/unread-count', sbmsAuth, CommunicationController.unreadCount);
 router.patch(
   '/notifications/:notificationId/read',
   sbmsAuth,

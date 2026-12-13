@@ -1159,16 +1159,19 @@ Rows in §10.1, §10.7 and §10.8 that describe companies, broker or payment ope
 | `POST /contact-share-requests/:requestId/grant` | auth (target) | 65 | Reveals both numbers. |
 | `POST /contact-share-requests/:requestId/decline` | auth (target) | 65 | Keeps masking. |
 | `POST /contact-share-requests/:requestId/revoke` | auth (either party) | 65 | Re-masks immediately. |
-| `GET /notifications` | auth | 66 | Cursor list; filters `unread`, `channel`, `type`. |
+| `GET /notifications` | auth | 66 | Cursor list; filters `unread`, `channel`, `type`. Returns bilingual `title_en/title_am`, `body_en/body_am` and parsed `data`. |
+| `GET /notifications/unread-count` | auth | 66 | `{count}` for the bell badge. |
 | `PATCH /notifications/:notificationId/read` | auth | 66 | Marks one read. |
 | `POST /notifications/read-all` | auth | 66 | Marks all visible notifications read. |
 | `GET /notification-preferences` | auth | 66 | Per-channel enablement, quiet hours, per-type toggles. |
 | `PUT /notification-preferences` | auth | 66 | Replace preferences; validates quiet-hours shape/timezone. |
-| `POST /devices` | auth | 66 | Register/refresh an FCM token; idempotent by token. |
+| `POST /devices` | auth | 66 | Register/refresh an FCM token; idempotent by token. `platform` is one of `android`, `ios`, `web`, `admin`, `api`. |
 | `DELETE /devices/:deviceId` | auth | 66 | Revoke a push token. |
 | `GET /admin/notification-templates` | `configure_platform` (any) | 82 | Template catalog. |
 | `POST /admin/notification-templates` | `configure_platform` (any) | 82 | Create localized template. |
 | `PATCH /admin/notification-templates/:templateId` | `configure_platform` (any) | 82 | Edit; validates placeholders. |
+
+Push fan-out: every persisted notification is also sent through Firebase Cloud Messaging to the user's active `user_devices` rows (subject to `push_enabled`). Invalid/unregistered tokens are revoked automatically. The push data payload includes `notification_id`, `type`, and any event keys such as `booking_id` or `path`, so clients can deep-link and de-duplicate against the in-app inbox. When Firebase credentials are absent, rows are still stored and returned by `GET /notifications`; delivery is skipped with a warning.
 
 ### 10.10 Trust, Safety and Risk
 

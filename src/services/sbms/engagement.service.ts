@@ -11,7 +11,8 @@ import { createHash, randomInt } from 'node:crypto';
 import { v4 as uuidv4 } from 'uuid';
 import { dataSource } from '../../configurations/db.config';
 import { sbmsError } from '../../utils/sbms-errors';
-import { BookingViewer } from './bookings.service';
+import { BookingViewer, notifyBookingParties } from './bookings.service';
+import { createNotification } from './notifications.service';
 import { createIssue } from './support.service';
 import { recomputeProviderBookingStats, recomputeProviderRatingStats } from './providers.service';
 
@@ -257,7 +258,7 @@ export async function startOnTheWay(
   bookingId: string,
   viewer: BookingViewer,
 ): Promise<unknown> {
-  return dataSource.transaction(async (manager) => {
+  const result = await dataSource.transaction(async (manager) => {
     const booking = await loadBooking(manager, bookingId, viewer);
     if (booking.status !== 'confirmed') {
       throw sbmsError('Only a confirmed booking can go on the way', 409, 'STATE_CONFLICT');
@@ -270,6 +271,16 @@ export async function startOnTheWay(
     await appendHistory(manager, bookingId, booking.status, 'on_the_way', viewer.id);
     return { booking_id: bookingId, status: 'on_the_way' };
   });
+
+  void notifyBookingParties(bookingId, viewer.id, {
+    type: 'booking',
+    titleEn: 'Provider is on the way',
+    titleAm: 'አገልግሎት ሰጪው በመንገድ ላይ ነው',
+    bodyEn: 'The provider has started travelling to the booking.',
+    bodyAm: 'አገልግሎት ሰጪው ወደ ቦታ ማስያዙ መጓዝ ጀምሯል።',
+  });
+
+  return result;
 }
 
 export async function createCheckInCode(
@@ -313,7 +324,7 @@ export async function checkIn(
   }
   if (!input.code) throw sbmsError('code is required', 400, 'VALIDATION_FAILED');
 
-  return dataSource.transaction(async (manager) => {
+  const result = await dataSource.transaction(async (manager) => {
     const booking = await loadBooking(manager, bookingId, viewer);
     const rows = await manager.query(
       `SELECT * FROM check_in_codes
@@ -387,6 +398,21 @@ export async function checkIn(
     }
     return { booking_id: bookingId, type: input.type, status: 'recorded' };
   });
+
+  const arrived = input.type === 'arrive';
+  void notifyBookingParties(bookingId, viewer.id, {
+    type: 'check_in',
+    titleEn: arrived ? 'Provider arrived' : 'Service completed',
+    titleAm: arrived ? 'አገልግሎት ሰጪው ደርሷል' : 'አገልግሎቱ ተጠናቅቋል',
+    bodyEn: arrived
+      ? 'The provider checked in at the booking location.'
+      : 'The service was checked out and marked completed.',
+    bodyAm: arrived
+      ? 'አገልግሎት ሰጪው በቦታ ማስያዙ ቦታ ላይ ተመዝግቧል።'
+      : 'አገልግሎቱ ተጠናቅቆ ተመዝግቧል።',
+  });
+
+  return result;
 }
 
 // ---------------------------------------------------------------------------
@@ -774,6 +800,17 @@ export async function createBookingReview(
   });
 
   const rows = await dataSource.query('SELECT * FROM reviews WHERE id = ?', [id]);
+
+  void createNotification({
+    userId: revieweeId,
+    type: 'review',
+    titleEn: 'New review received',
+    titleAm: 'አዲስ ግምገማ ደርሷል',
+    bodyEn: `A client rated you ${input.rating} out of 5.`,
+    bodyAm: `ደንበኛ ለእርስዎ 5 ውስጥ ${input.rating} ሰጥቷል።`,
+    data: { booking_id: bookingId, review_id: id, path: '/provider' },
+  }).catch(() => undefined);
+
   return rows[0];
 }
 

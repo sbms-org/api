@@ -6,6 +6,7 @@
 
 import { v4 as uuidv4 } from 'uuid';
 import { dataSource } from '../../configurations/db.config';
+import { notifyPlatformStaff } from './notifications.service';
 
 function makeError(msg: string, status: number, errorCode: string): Error & { status: number; errorCode: string } {
   const e = new Error(msg) as Error & { status: number; errorCode: string };
@@ -246,6 +247,16 @@ export async function submitVerification(targetUserId: string, reviewerId: strin
     [id, targetUserId, data.type ?? 'identity', data.levelRequested ?? 1, data.documentUrl ?? null, reviewerId],
   );
   const rows = await dataSource.query('SELECT * FROM verifications WHERE id = ? LIMIT 1', [id]);
+
+  void notifyPlatformStaff({
+    type: 'verification',
+    titleEn: 'New verification request',
+    titleAm: 'አዲስ የማረጋገጫ ጥያቄ',
+    bodyEn: 'A provider submitted documents for verification.',
+    bodyAm: 'አገልግሎት ሰጪ ለማረጋገጫ ሰነዶችን አስገብቷል።',
+    data: { verification_id: id, path: '/verifications' },
+  }).catch(() => undefined);
+
   return rows[0];
 }
 

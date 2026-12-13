@@ -224,7 +224,20 @@ function buildConfig() {
     },
 
     firebase: {
+      /**
+       * Firebase Admin credentials. Provide ONE of:
+       *   FIREBASE_SERVICE_ACCOUNT_PATH      path to a service-account JSON file
+       *   FIREBASE_SERVICE_ACCOUNT_JSON      the service-account JSON inline
+       *   FIREBASE_SERVICE_ACCOUNT_JSON_BASE64  base64 of the JSON (Render-friendly)
+       * or the three discrete values FIREBASE_PROJECT_ID / FIREBASE_CLIENT_EMAIL /
+       * FIREBASE_PRIVATE_KEY. Push is skipped (and logged) when none are set.
+       */
       serviceAccountPath: str('FIREBASE_SERVICE_ACCOUNT_PATH', ''),
+      serviceAccountJson: str('FIREBASE_SERVICE_ACCOUNT_JSON', ''),
+      serviceAccountJsonBase64: str('FIREBASE_SERVICE_ACCOUNT_JSON_BASE64', ''),
+      projectId: str('FIREBASE_PROJECT_ID', ''),
+      clientEmail: str('FIREBASE_CLIENT_EMAIL', ''),
+      privateKey: str('FIREBASE_PRIVATE_KEY', ''),
     },
 
     cloudinary: {
