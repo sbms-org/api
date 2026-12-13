@@ -11,7 +11,7 @@ import { dataSource } from '../../configurations/db.config';
 import { sbmsError } from '../../utils/sbms-errors';
 import { recordActivity } from '../../utils/sbms-activity';
 import { BookingViewer } from './bookings.service';
-import { createNotification } from './notifications.service';
+import { createNotification, notifyPlatformStaff } from './notifications.service';
 import { suspendUser, unsuspendUser } from './users.service';
 
 interface QueryManager {
@@ -210,6 +210,16 @@ export async function createReport(
     ],
   );
   const rows = await dataSource.query('SELECT * FROM reports WHERE id = ?', [id]);
+
+  void notifyPlatformStaff({
+    type: 'report',
+    titleEn: 'New report',
+    titleAm: 'አዲስ ሪፖርት',
+    bodyEn: `A ${input.targetType} was reported: ${input.reason}`,
+    bodyAm: `${input.targetType} ሪፖርት ተደርጓል፦ ${input.reason}`,
+    data: { report_id: id, path: `/reports` },
+  }).catch(() => undefined);
+
   return rows[0];
 }
 
@@ -265,7 +275,29 @@ export async function adminUpdateReport(
     payload: { status: input.status, outcome: input.outcome },
   });
   const rows = await dataSource.query('SELECT * FROM reports WHERE id = ?', [reportId]);
-  return rows[0];
+  const report = rows[0];
+
+  if (
+    report?.reporter_id &&
+    ['resolved', 'dismissed'].includes(String(input.status ?? ''))
+  ) {
+    const resolved = input.status === 'resolved';
+    void createNotification({
+      userId: report.reporter_id,
+      type: 'report',
+      titleEn: resolved ? 'Report resolved' : 'Report closed',
+      titleAm: resolved ? 'ሪፖርትዎ ተፈትቷል' : 'ሪፖርትዎ ተዘግቷል',
+      bodyEn: resolved
+        ? `Your report was resolved${input.outcome ? `: ${input.outcome}` : '.'}`
+        : `Your report was reviewed and closed${input.outcome ? `: ${input.outcome}` : '.'}`,
+      bodyAm: resolved
+        ? `ሪፖርትዎ ተፈትቷል${input.outcome ? `፦ ${input.outcome}` : '።'}`
+        : `ሪፖርትዎ ተገምግሞ ተዘግቷል${input.outcome ? `፦ ${input.outcome}` : '።'}`,
+      data: { report_id: reportId, path: '/notifications' },
+    }).catch(() => undefined);
+  }
+
+  return report;
 }
 
 export async function listRiskFlags(): Promise<unknown[]> {
