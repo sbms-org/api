@@ -124,8 +124,8 @@ export async function createConversation(
     );
     if (existing.length) return getConversation(existing[0].id, viewer);
 
-    return dataSource.transaction(async (manager) => {
-      const id = uuidv4();
+    const id = uuidv4();
+    await dataSource.transaction(async (manager) => {
       await manager.query(
         `INSERT INTO conversations (id, booking_id, type) VALUES (?, ?, 'booking')`,
         [id, input.contextId],
@@ -137,8 +137,10 @@ export async function createConversation(
           [id, userId],
         );
       }
-      return getConversation(id, viewer);
     });
+    // Read after commit: getConversation uses the shared pool, so reading
+    // inside the transaction would not see the uncommitted conversation row.
+    return getConversation(id, viewer);
   }
 
   if (!isPlatform(viewer)) {
