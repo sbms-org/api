@@ -10,6 +10,7 @@ import { dataSource } from '../../configurations/db.config';
 import { sbmsError } from '../../utils/sbms-errors';
 import { BookingViewer } from './bookings.service';
 import { createNotification, notifyUsers, unreadNotificationCount } from './notifications.service';
+import { emitToConversation } from '../../socket/io';
 
 interface QueryManager {
   query(sql: string, params?: unknown[]): Promise<any>;
@@ -31,6 +32,17 @@ async function isParticipant(
     [conversationId, userId],
   );
   return rows.length > 0;
+}
+
+/** Participants used to fan a realtime event out to every personal room. */
+export async function conversationParticipantIds(
+  conversationId: string,
+): Promise<string[]> {
+  const rows = await dataSource.query(
+    'SELECT user_id FROM conversation_participants WHERE conversation_id = ?',
+    [conversationId],
+  );
+  return rows.map((row: { user_id: string }) => row.user_id);
 }
 
 async function bookingParticipants(bookingId: string): Promise<string[]> {
@@ -68,9 +80,29 @@ export async function listConversations(viewer: BookingViewer): Promise<unknown[
      ORDER BY COALESCE(last_message_at, c.created_at) DESC`,
     [viewer.id, viewer.id],
   );
+
+  const ids = rows.map((row: { id: string }) => row.id);
+  const participants = ids.length
+    ? await dataSource.query(
+        `SELECT cp.conversation_id, cp.user_id, cp.last_read_at, cp.muted_until,
+                u.full_name, u.avatar_url
+         FROM conversation_participants cp
+         JOIN users u ON u.id = cp.user_id
+         WHERE cp.conversation_id IN (${ids.map(() => '?').join(', ')})`,
+        ids,
+      )
+    : [];
+  const byConversation = new Map<string, Array<Record<string, unknown>>>();
+  for (const participant of participants) {
+    const list = byConversation.get(participant.conversation_id) ?? [];
+    list.push(participant);
+    byConversation.set(participant.conversation_id, list);
+  }
+
   return rows.map((row: Record<string, any>) => ({
     ...row,
     unread_count: Number(row.unread_count ?? 0),
+    participants: byConversation.get(row.id) ?? [],
   }));
 }
 
@@ -174,9 +206,9 @@ export async function listMessages(
   }
   const limit = Math.min(Math.max(filters.limit ?? 30, 1), 100);
   const rows = await dataSource.query(
-    `SELECT id, conversation_id, sender_id, content, media_url, media_type, created_at
+    `SELECT id, conversation_id, sender_id, content, media_url, media_type, edited_at, created_at
      FROM messages WHERE ${conditions.join(' AND ')}
-     ORDER BY created_at DESC LIMIT ?`,
+     ORDER BY created_at DESC, id DESC LIMIT ?`,
     [...params, limit + 1],
   );
   const page = rows.slice(0, limit);
@@ -190,7 +222,12 @@ export async function listMessages(
 export async function postMessage(
   conversationId: string,
   viewer: BookingViewer,
-  input: { content?: string; mediaUrl?: string; mediaType?: string },
+  input: {
+    content?: string;
+    mediaUrl?: string;
+    mediaType?: string;
+    clientId?: string;
+  },
 ): Promise<unknown> {
   await getConversation(conversationId, viewer);
   if (!input.content && !input.mediaUrl) {
@@ -208,14 +245,112 @@ export async function postMessage(
     [conversationId, viewer.id],
   );
   const rows = await dataSource.query(
-    `SELECT id, conversation_id, sender_id, content, media_url, media_type, created_at
+    `SELECT id, conversation_id, sender_id, content, media_url, media_type, edited_at, created_at
      FROM messages WHERE id = ?`,
     [id],
   );
+  const message = rows[0];
 
   void notifyConversation(conversationId, viewer.id, input.content);
 
-  return rows[0];
+  emitToConversation(
+    conversationId,
+    await conversationParticipantIds(conversationId),
+    'message:new',
+    { ...message, ...(input.clientId ? { client_id: input.clientId } : {}) },
+  );
+
+  return { ...message, ...(input.clientId ? { client_id: input.clientId } : {}) };
+}
+
+/** Edit the text of a message. Only the sender may change it. */
+export async function editMessage(
+  conversationId: string,
+  messageId: string,
+  viewer: BookingViewer,
+  content: string,
+): Promise<unknown> {
+  await getConversation(conversationId, viewer);
+  const trimmed = content.trim();
+  if (!trimmed) {
+    throw sbmsError('content is required', 400, 'VALIDATION_FAILED');
+  }
+  if (trimmed.length > 4000) {
+    throw sbmsError('content is too long', 400, 'VALIDATION_FAILED');
+  }
+
+  const rows = await dataSource.query(
+    `SELECT id, sender_id, is_deleted FROM messages
+     WHERE id = ? AND conversation_id = ? LIMIT 1`,
+    [messageId, conversationId],
+  );
+  if (!rows.length) {
+    throw sbmsError('Message not found', 404, 'MESSAGE_NOT_FOUND');
+  }
+  if (rows[0].sender_id !== viewer.id) {
+    throw sbmsError('Only the sender can edit a message', 403, 'FORBIDDEN');
+  }
+  if (Number(rows[0].is_deleted) === 1) {
+    throw sbmsError('Message was deleted', 409, 'MESSAGE_DELETED');
+  }
+
+  await dataSource.query(
+    'UPDATE messages SET content = ?, edited_at = NOW(3) WHERE id = ?',
+    [trimmed, messageId],
+  );
+  const updated = await dataSource.query(
+    `SELECT id, conversation_id, sender_id, content, media_url, media_type, edited_at, created_at
+     FROM messages WHERE id = ?`,
+    [messageId],
+  );
+
+  emitToConversation(
+    conversationId,
+    await conversationParticipantIds(conversationId),
+    'message:updated',
+    updated[0],
+  );
+
+  return updated[0];
+}
+
+/** Soft-delete a message. The sender or platform staff may do this. */
+export async function deleteMessage(
+  conversationId: string,
+  messageId: string,
+  viewer: BookingViewer,
+): Promise<{ id: string; conversation_id: string; deleted: boolean }> {
+  await getConversation(conversationId, viewer);
+  const rows = await dataSource.query(
+    `SELECT id, sender_id, is_deleted FROM messages
+     WHERE id = ? AND conversation_id = ? LIMIT 1`,
+    [messageId, conversationId],
+  );
+  if (!rows.length) {
+    throw sbmsError('Message not found', 404, 'MESSAGE_NOT_FOUND');
+  }
+  if (rows[0].sender_id !== viewer.id && !isPlatform(viewer)) {
+    throw sbmsError('You cannot delete this message', 403, 'FORBIDDEN');
+  }
+
+  await dataSource.query(
+    'UPDATE messages SET is_deleted = 1, content = NULL, media_url = NULL WHERE id = ?',
+    [messageId],
+  );
+
+  const payload = {
+    id: messageId,
+    conversation_id: conversationId,
+    deleted: true,
+  };
+  emitToConversation(
+    conversationId,
+    await conversationParticipantIds(conversationId),
+    'message:deleted',
+    payload,
+  );
+
+  return payload;
 }
 
 /**
@@ -273,24 +408,39 @@ export async function markRead(
   lastReadMessageId?: string,
 ): Promise<unknown> {
   await getConversation(conversationId, viewer);
+  let lastReadAt: Date;
   if (lastReadMessageId) {
     const rows = await dataSource.query(
       'SELECT created_at FROM messages WHERE id = ? AND conversation_id = ? LIMIT 1',
       [lastReadMessageId, conversationId],
     );
     if (!rows.length) throw sbmsError('Message not found', 404, 'MESSAGE_NOT_FOUND');
+    lastReadAt = new Date(rows[0].created_at);
     await dataSource.query(
       `UPDATE conversation_participants SET last_read_at = ?
        WHERE conversation_id = ? AND user_id = ?`,
-      [new Date(rows[0].created_at), conversationId, viewer.id],
+      [lastReadAt, conversationId, viewer.id],
     );
   } else {
+    lastReadAt = new Date();
     await dataSource.query(
       `UPDATE conversation_participants SET last_read_at = NOW(3)
        WHERE conversation_id = ? AND user_id = ?`,
       [conversationId, viewer.id],
     );
   }
+
+  emitToConversation(
+    conversationId,
+    await conversationParticipantIds(conversationId),
+    'conversation:read',
+    {
+      conversation_id: conversationId,
+      user_id: viewer.id,
+      last_read_at: lastReadAt.toISOString(),
+    },
+  );
+
   return getConversation(conversationId, viewer);
 }
 

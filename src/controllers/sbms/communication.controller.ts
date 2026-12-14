@@ -75,6 +75,35 @@ const CommunicationController = {
     } catch (err) { return next(err); }
   },
 
+  async editMessage(req: Request, res: Response, next: NextFunction) {
+    try {
+      return SbmsApiResponse.success(
+        req,
+        res,
+        await CommunicationService.editMessage(
+          String(req.params.conversationId),
+          String(req.params.messageId),
+          viewer(req),
+          String(req.body.content),
+        ),
+      );
+    } catch (err) { return next(err); }
+  },
+
+  async deleteMessage(req: Request, res: Response, next: NextFunction) {
+    try {
+      return SbmsApiResponse.success(
+        req,
+        res,
+        await CommunicationService.deleteMessage(
+          String(req.params.conversationId),
+          String(req.params.messageId),
+          viewer(req),
+        ),
+      );
+    } catch (err) { return next(err); }
+  },
+
   async markRead(req: Request, res: Response, next: NextFunction) {
     try {
       return SbmsApiResponse.success(

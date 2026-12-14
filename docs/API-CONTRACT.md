@@ -1151,9 +1151,11 @@ Rows in §10.1, §10.7 and §10.8 that describe companies, broker or payment ope
 | `GET /conversations` | auth | 64 | Caller's threads, latest message, unread count. |
 | `POST /conversations` | auth | 64 | `{context_type, context_id}`; idempotent per context/participant set. |
 | `GET /conversations/:conversationId` | auth | 64 | Participants and metadata; outsider gets 404. |
-| `GET /conversations/:conversationId/messages` | auth | 64 | Keyset by `id`; `before_id`/`after_id`. |
-| `POST /conversations/:conversationId/messages` | auth | 64 | `{type, body, upload_id?}`; REST is authoritative; Socket.IO fans out. |
-| `POST /conversations/:conversationId/read` | auth | 64 | `{last_read_message_id}`; updates read receipt. |
+| `GET /conversations/:conversationId/messages` | auth | 64 | Keyset by `id`; `before_id`/`after_id`; returns `items`, `has_more`, `next_before_id`. Deleted messages are omitted. |
+| `POST /conversations/:conversationId/messages` | auth | 64 | `{body \| content, media_url?, media_type?}`; REST is authoritative; Socket.IO fans out `message:new`. |
+| `PATCH /conversations/:conversationId/messages/:messageId` | auth (sender) | 64 | `{content}`; sets `edited_at` and broadcasts `message:updated`. |
+| `DELETE /conversations/:conversationId/messages/:messageId` | auth (sender or platform) | 64 | Soft delete; broadcasts `message:deleted`. |
+| `POST /conversations/:conversationId/read` | auth | 64 | `{last_read_message_id}`; updates read receipt and broadcasts `conversation:read`. |
 | `PATCH /conversations/:conversationId/participants/me` | auth | 64 | Mute until a timestamp. |
 | `POST /bookings/:bookingId/contact-share-requests` | auth | 65 | Request phone reveal; one per pair per booking. |
 | `POST /contact-share-requests/:requestId/grant` | auth (target) | 65 | Reveals both numbers. |
@@ -1636,85 +1638,81 @@ const socket = io("https://api.servicebook.example", {
 });
 ```
 
-- The handshake requires a valid access token in `auth.token` or `Authorization: Bearer`.
-- On success the server joins the socket to `user:{userId}` and `session:{sessionId}` automatically.
-- On token expiry the server emits `auth.expired` and disconnects with code `401` after a 30-second grace period. The client refreshes and reconnects.
-- A revoked session cannot reconnect; the server rejects the handshake.
+- The handshake requires a valid access token in `auth.token` or `Authorization: Bearer`. The token is validated with the same session/role resolver as HTTP, so a revoked session or suspended account cannot keep a socket open.
+- On success the server joins the socket to `user:{userId}` automatically.
+- A rejected handshake fails with `connect_error` (`UNAUTHORIZED`); there is no in-band `auth.expired` event. The client refreshes through the normal REST 401/refresh flow and reconnects with the new token.
 - Realtime is an accelerator, not a source of truth. Every persisted change is available through REST.
 
 ### 12.2 Rooms and authorization
 
-| Room | Join rule |
-|---|---|
-| `user:{userId}` | Automatic for the authenticated user. |
-| `booking:{bookingId}` | Client, provider user, assigned staff, broker, support, administrator. |
-| `conversation:{conversationId}` | Active participants only. |
-| `issue:{issueId}` | Reporter, assignee, support, administrator. |
-| `provider:{providerId}` | Public feed room for published post events (read-only). |
-| `admin:moderation` | `moderate_posts_comments` holders. |
-| `admin:support` | `handle_issues_reports` holders. |
+| Room | Join rule | Status |
+|---|---|---|
+| `user:{userId}` | Automatic for the authenticated user. | Implemented |
+| `conversation:{conversationId}` | Active participants (platform staff may also join). | Implemented |
 
-Clients join with `subscribe` and leave with `unsubscribe`. The server checks the same object policy as REST and returns an ack:
+Clients join a conversation with `conversation:join` and leave with `conversation:leave`. The server applies the same object policy as `GET /conversations/:id` and returns an ack:
 
 ```json
-{ "ok": true, "room": "booking:018f4c40-...", "expires_at": "2026-12-01T10:30:00.000Z" }
+{ "ok": true, "conversation_id": "018f4c40-..." }
 ```
 
-A denied subscribe returns `{ok:false, error:{code:"FORBIDDEN"}}` and does not disclose whether the room exists. Room membership is re-evaluated on reconnect and expires with the access token.
+A denied join returns `{ok:false, error:{code:"CONVERSATION_NOT_FOUND"}}` and does not disclose whether the conversation exists. Membership is re-checked whenever the client re-joins after a reconnect.
 
-### 12.3 Event envelope
+Chat and notification events are also delivered to each participant's `user:{userId}` room, so conversation lists and unread badges update even when a thread is not open. Additional rooms (`booking:*`, `issue:*`, `provider:*`, `admin:*`) are planned; when added they follow the same policy-checked join pattern.
 
-Every server event uses the same envelope:
+### 12.3 Event payloads
+
+Events carry the persisted projection directly (no extra envelope). Message events use the message row:
 
 ```json
 {
-  "id": "018f4cF0-...",
-  "type": "booking.updated",
-  "version": 1,
-  "occurred_at": "2026-12-01T10:05:00.000Z",
-  "data": { "booking_id": "018f4c40-...", "status": "confirmed", "version": 2 }
+  "id": "018f4cf0-...",
+  "conversation_id": "018f4c40-...",
+  "sender_id": "018f4c00-...",
+  "content": "On my way",
+  "media_url": null,
+  "media_type": null,
+  "edited_at": null,
+  "created_at": "2026-12-01T10:05:00.000Z",
+  "client_id": "optional-optimistic-id"
 }
 ```
 
-`id` is unique per event; clients dedupe by `id`. `version` is the event schema version, not the resource version.
+Clients dedupe by `id` (and reconcile optimistic rows by `client_id`). Delete payloads use `{id, conversation_id, deleted:true}`.
 
 ### 12.4 Server-to-client events
 
 | Event | Room | Data |
 |---|---|---|
-| `notification.created` | `user:{id}` | Notification projection. |
-| `booking.updated` | `booking:{id}` | `booking_id`, `status`, `version`, `changed_by`, `occurred_at`. |
-| `booking.offer.created` | `booking:{id}` | Offer projection. |
-| `booking.location.updated` | `booking:{id}` | `user_id`, `lat`, `lng`, `accuracy_m`, `at`; only while sharing is active. |
-| `booking.eta.updated` | `booking:{id}` | `eta_min`, `distance_m`, `source`, `stale`. |
-| `conversation.message.created` | `conversation:{id}` | Message projection. |
-| `conversation.read.updated` | `conversation:{id}` | `user_id`, `last_read_message_id`. |
-| `issue.updated` | `issue:{id}` | `issue_id`, `status`, `assignee_id`, `version`. |
-| `consent.requested` | `user:{clientId}` | `consent_id`, `post_id`, `media_version`. |
-| `consent.decided` | `provider:{providerId}`, `user:{clientId}` | `consent_id`, `decision`. |
-| `post.published` | `provider:{providerId}` | `post_id`, `published_at`. |
-| `post.removed` | `provider:{providerId}` | `post_id`, `reason`. |
-| `sos.triggered` | `admin:support`, `user:{trustedUserIds}` | `sos_id`, `user_id`, `booking_id`, `lat`, `lng`. |
-| `sos.updated` | `user:{userId}`, `admin:support` | `sos_id`, `status`. |
-| `auth.expired` | socket | `expires_at`, `reason`. |
+| `notification:new` | `user:{id}` | Notification projection (same shape as the list endpoint). |
+| `message:new` | `conversation:{id}` plus participants' `user:{id}` | Message projection; includes `client_id` when the sender supplied one. |
+| `message:updated` | same | Updated message projection including `edited_at`. |
+| `message:deleted` | same | `{id, conversation_id, deleted:true}`. |
+| `conversation:read` | same | `{conversation_id, user_id, last_read_at}`. |
+| `typing` | `conversation:{id}` except sender | `{conversation_id, user_id, is_typing}`. Ephemeral. |
 
 ### 12.5 Client-to-server events
 
 | Event | Ack | Rules |
 |---|---|---|
-| `subscribe` | `{ok, room, expires_at}` | Policy-checked; max 20 rooms per socket. |
-| `unsubscribe` | `{ok}` | Idempotent. |
-| `typing` | `{ok}` | Ephemeral, not persisted; rate 1/2 s per conversation. |
-| `location.ping` | `{ok, accepted_at}` | Only during `on_the_way`/active share; rate 1/5 s; server persists at most once per 10 s. |
-| `ping` | `{ok, server_time}` | Keepalive. |
+| `conversation:join` | `{ok, conversation_id}` | Participant check; idempotent. |
+| `conversation:leave` | none | Idempotent. |
+| `message:send` | `{ok, message, client_id}` | `{conversation_id, content?, media_url?, media_type?, client_id?}`; content ≤ 4000 chars or an http(s) media URL. |
+| `message:edit` | `{ok, message}` | `{conversation_id, message_id, content}`; sender only. |
+| `message:delete` | `{ok, id, conversation_id, deleted}` | `{conversation_id, message_id}`; sender or platform staff. |
+| `conversation:read` | `{ok, conversation}` | `{conversation_id, message_id?}`; updates the caller's receipt. |
+| `typing` | none | `{conversation_id, is_typing}`; only after joining the room. |
+
+Errors use `{ok:false, error:{code, message}}`. Write events are limited to roughly 20 per 10 seconds per socket and typing frames to 40 per 10 seconds; malformed frames are ignored.
 
 ### 12.6 Delivery semantics
 
-- Chat messages are written through `POST /conversations/:id/messages`; the REST response is authoritative, and the Socket.IO event is a fan-out that may arrive before or after the HTTP response. Clients dedupe by `message.id`.
-- Booking/payment/consent events are emitted after the database transaction commits; the emitter uses a transactional outbox or a `jobs` row so a crash cannot lose the event.
-- Ordering is not guaranteed across event types. For a single entity, clients order by `version` or `created_at` + `id` and ignore stale versions.
-- Notifications are at-least-once. Missing a socket event is recovered by `GET /notifications` or the relevant REST list.
-- Live location is best-effort and ephemeral. It is never stored as history and is cleared when the share ends.
+- Chat messages are written through `POST /conversations/:id/messages` or the equivalent socket event. Both go through the same service, so the REST response and the fan-out carry the same row. The REST response is authoritative; clients dedupe by `message.id` and reconcile optimistic rows by `client_id`.
+- Editing a message sets `edited_at`; deleting is a soft delete (`is_deleted = 1`, content cleared) and is broadcast as `message:deleted`.
+- Read receipts are stored per participant (`last_read_at`) and broadcast as `conversation:read`.
+- Ordering is not guaranteed across event types. For messages, clients order by `created_at` then `id` and ignore stale versions.
+- Notifications are at-least-once. Missing a socket event is recovered by `GET /notifications`, `GET /conversations`, or the relevant message list on reconnect.
+- On reconnect the client re-joins its open conversation and re-fetches the newest page to fill any gap.
 
 ### 12.7 Scaling note
 

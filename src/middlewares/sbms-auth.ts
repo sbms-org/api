@@ -4,6 +4,9 @@
  * JWT authentication middleware for SBMS routes.
  * Validates the Bearer token, checks session revocation, and attaches
  * req.sbmsUser = { id, roles, sessionId } to the request.
+ *
+ * `resolveSbmsUser()` is also used by the Socket.IO handshake so HTTP and
+ * realtime connections share exactly the same session and role checks.
  */
 
 import { Request, Response, NextFunction } from 'express';
@@ -20,6 +23,16 @@ export interface SbmsUser {
   activeRole: string;
 }
 
+export interface SbmsAuthFailure {
+  status: number;
+  code: string;
+  message: string;
+}
+
+export type SbmsAuthResult =
+  | { user: SbmsUser }
+  | { error: SbmsAuthFailure };
+
 declare global {
   namespace Express {
     interface Request {
@@ -28,33 +41,39 @@ declare global {
   }
 }
 
-export const sbmsAuth = async (
-  req: Request,
-  res: Response,
-  next: NextFunction,
-): Promise<void> => {
-  const authHeader = req.headers.authorization;
-  const tokenMatch = typeof authHeader === 'string'
-    ? authHeader.match(/^Bearer\s+(\S+)$/i)
-    : null;
-  if (!tokenMatch) {
-    SbmsApiResponse.error(req, res, 401, 'UNAUTHORIZED', 'No token provided');
-    return;
-  }
-  let payload: {
-    iss?: string;
-    aud?: string;
-    sub?: string;
-    roles?: unknown;
-    role?: string;
-    sid?: string;
-    exp?: number;
-  };
+interface TokenPayload {
+  iss?: string;
+  aud?: string;
+  sub?: string;
+  roles?: unknown;
+  role?: string;
+  sid?: string;
+  exp?: number;
+}
+
+function failure(
+  status: number,
+  code: string,
+  message: string,
+): SbmsAuthResult {
+  return { error: { status, code, message } };
+}
+
+/**
+ * Validate an access token and resolve the live session/role state.
+ *
+ * `allowSuspended` keeps the logout endpoint usable for suspended accounts,
+ * matching the behaviour the Express middleware had before this was shared.
+ */
+export async function resolveSbmsUser(
+  token: string,
+  options: { allowSuspended?: boolean } = {},
+): Promise<SbmsAuthResult> {
+  let payload: TokenPayload;
   try {
-    payload = jwt.decode(tokenMatch[1], config.jwt.secret);
-  } catch (err) {
-    SbmsApiResponse.error(req, res, 401, 'UNAUTHORIZED', 'Invalid token');
-    return;
+    payload = jwt.decode(token, config.jwt.secret);
+  } catch {
+    return failure(401, 'UNAUTHORIZED', 'Invalid token');
   }
 
   const nowSec = Math.floor(Date.now() / 1000);
@@ -67,12 +86,10 @@ export const sbmsAuth = async (
     payload.iss !== config.jwt.issuer ||
     payload.aud !== config.jwt.audience
   ) {
-    SbmsApiResponse.error(req, res, 401, 'UNAUTHORIZED', 'Invalid token');
-    return;
+    return failure(401, 'UNAUTHORIZED', 'Invalid token');
   }
   if (!payload.exp || payload.exp <= nowSec) {
-    SbmsApiResponse.error(req, res, 401, 'TOKEN_EXPIRED', 'Token expired');
-    return;
+    return failure(401, 'TOKEN_EXPIRED', 'Token expired');
   }
 
   try {
@@ -87,29 +104,27 @@ export const sbmsAuth = async (
       [payload.sid, payload.sub],
     );
     if (!rows?.length || rows[0].is_revoked) {
-      SbmsApiResponse.error(req, res, 401, 'UNAUTHORIZED', 'Session revoked or expired');
-      return;
+      return failure(401, 'UNAUTHORIZED', 'Session revoked or expired');
     }
 
-    const accountSuspended = ['suspended', 'banned', 'deactivated'].includes(rows[0].status);
-    const isLogout = req.method === 'POST' && req.path === '/logout';
+    const accountSuspended = ['suspended', 'banned', 'deactivated'].includes(
+      rows[0].status,
+    );
     if (accountSuspended) {
-      if (!isLogout) {
-        SbmsApiResponse.error(req, res, 403, 'ACCOUNT_SUSPENDED', 'Account is suspended');
-        return;
+      if (!options.allowSuspended) {
+        return failure(403, 'ACCOUNT_SUSPENDED', 'Account is suspended');
       }
-      req.sbmsUser = {
-        id: payload.sub,
-        roles: payload.roles,
-        sessionId: payload.sid,
-        activeRole: payload.role,
+      return {
+        user: {
+          id: payload.sub,
+          roles: payload.roles,
+          sessionId: payload.sid,
+          activeRole: payload.role,
+        },
       };
-      next();
-      return;
     }
     if (!rows[0].is_active || rows[0].status !== 'active') {
-      SbmsApiResponse.error(req, res, 403, 'ACCOUNT_INACTIVE', 'Account is not active');
-      return;
+      return failure(403, 'ACCOUNT_INACTIVE', 'Account is not active');
     }
 
     const roleRows: Array<{ code: string }> = await dataSource.query(
@@ -126,19 +141,52 @@ export const sbmsAuth = async (
       rows[0].active_role !== payload.role ||
       !roles.includes(rows[0].active_role)
     ) {
-      SbmsApiResponse.error(req, res, 401, 'TOKEN_ROLE_STALE', 'Active role has changed');
-      return;
+      return failure(401, 'TOKEN_ROLE_STALE', 'Active role has changed');
     }
 
-    req.sbmsUser = {
-      id: payload.sub,
-      roles,
-      sessionId: payload.sid,
-      activeRole: rows[0].active_role,
+    return {
+      user: {
+        id: payload.sub,
+        roles,
+        sessionId: payload.sid,
+        activeRole: rows[0].active_role,
+      },
     };
-    next();
   } catch (error) {
     logger.error('SBMS authentication lookup failed', error);
-    next(error);
+    return failure(503, 'AUTH_UNAVAILABLE', 'Authentication is unavailable');
   }
+}
+
+export const sbmsAuth = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> => {
+  const authHeader = req.headers.authorization;
+  const tokenMatch = typeof authHeader === 'string'
+    ? authHeader.match(/^Bearer\s+(\S+)$/i)
+    : null;
+  if (!tokenMatch) {
+    SbmsApiResponse.error(req, res, 401, 'UNAUTHORIZED', 'No token provided');
+    return;
+  }
+
+  const isLogout = req.method === 'POST' && req.path === '/logout';
+  const result = await resolveSbmsUser(tokenMatch[1], {
+    allowSuspended: isLogout,
+  });
+  if ('error' in result) {
+    SbmsApiResponse.error(
+      req,
+      res,
+      result.error.status,
+      result.error.code,
+      result.error.message,
+    );
+    return;
+  }
+
+  req.sbmsUser = result.user;
+  next();
 };

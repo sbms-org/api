@@ -1,7 +1,9 @@
 import app, { appReady } from './app';
 import logger from './configurations/logger';
 import { dataSource } from './configurations/db.config';
-import { Server } from 'http';
+import { attachSocketServer } from './socket';
+import { getSocketServer } from './socket/io';
+import { createServer, Server } from 'http';
 
 const port = Number(process.env.PORT) || 4242;
 
@@ -11,7 +13,10 @@ const start = async (): Promise<void> => {
   // Wait for the initial database connection attempt before accepting traffic.
   await appReady;
 
-  server = app.listen(port, '0.0.0.0', () => {
+  server = createServer(app);
+  attachSocketServer(server);
+
+  server.listen(port, '0.0.0.0', () => {
     logger.info(`Server (PID ${process.pid}) is running on port ${port}`);
   });
 };
@@ -28,6 +33,9 @@ const gracefulShutdown = async (signal: string) => {
     logger.error('Server was not listening; exiting.');
     process.exit(1);
   }
+
+  // Force realtime connections closed so `server.close()` can finish.
+  getSocketServer()?.disconnectSockets(true);
 
   server.close(async () => {
     logger.info('Server closed.');

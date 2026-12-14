@@ -15,6 +15,7 @@ import { dataSource } from '../../configurations/db.config';
 import { getFirebaseMessaging } from '../../configurations/firebase.config';
 import { config } from '../../configurations/env.config';
 import logger from '../../configurations/logger';
+import { emitToUser } from '../../socket/io';
 
 export type NotificationData = Record<string, unknown>;
 
@@ -279,6 +280,9 @@ export async function createNotification(
     [id],
   );
   const record = shape(rows[0]);
+
+  // Feed the in-app bell in realtime; push (if any) happens below.
+  emitToUser(input.userId, 'notification:new', record);
 
   if (input.push !== false) {
     // Fire-and-forget: push latency must not slow the business response.

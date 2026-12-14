@@ -30,6 +30,19 @@ router.post(
   ]),
   CommunicationController.postMessage,
 );
+router.patch(
+  '/conversations/:conversationId/messages/:messageId',
+  sbmsAuth,
+  sbmsValidate([
+    body('content').isString().trim().isLength({ min: 1, max: 4000 }),
+  ]),
+  CommunicationController.editMessage,
+);
+router.delete(
+  '/conversations/:conversationId/messages/:messageId',
+  sbmsAuth,
+  CommunicationController.deleteMessage,
+);
 router.post(
   '/conversations/:conversationId/read',
   sbmsAuth,
