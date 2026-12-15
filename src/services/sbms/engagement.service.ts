@@ -15,6 +15,8 @@ import { BookingViewer, notifyBookingParties } from './bookings.service';
 import { createNotification } from './notifications.service';
 import { createIssue } from './support.service';
 import { recomputeProviderBookingStats, recomputeProviderRatingStats } from './providers.service';
+import { isReviewSummarizerConfigured } from './reviewSummarizer.service';
+import { runSummaryJob } from './reviewSummaries.service';
 
 interface QueryManager {
   query(sql: string, params?: unknown[]): Promise<any>;
@@ -810,6 +812,12 @@ export async function createBookingReview(
     bodyAm: `ደንበኛ ለእርስዎ 5 ውስጥ ${input.rating} ሰጥቷል።`,
     data: { booking_id: bookingId, review_id: id, path: '/provider' },
   }).catch(() => undefined);
+
+  // Refresh the cached AI summary in the background; a failed inference must
+  // never fail the review that was just submitted.
+  if (isReviewSummarizerConfigured()) {
+    void runSummaryJob(providerProfileId, { mode: 'update' }).catch(() => undefined);
+  }
 
   return rows[0];
 }

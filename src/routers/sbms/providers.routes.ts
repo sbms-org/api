@@ -22,6 +22,12 @@ router.get(
   requirePermission('search_providers_browse_feed'),
   ProvidersController.getProfile,
 );
+router.get(
+  '/providers/:id/reviews',
+  sbmsAuth,
+  requirePermission('search_providers_browse_feed'),
+  ProvidersController.getReviews,
+);
 
 // Own provider profile
 router.get('/me/provider-profile', ...manage, ProvidersController.getMyProfile);

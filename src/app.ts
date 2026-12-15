@@ -134,6 +134,7 @@ class App {
     this.express.use(config.app.apiBase, Routes.SbmsPlacesRouter);
     this.express.use(config.app.apiBase, Routes.SbmsCatalogRouter);
     this.express.use(config.app.apiBase, Routes.SbmsProvidersRouter);
+    this.express.use(config.app.apiBase, Routes.SbmsReviewSummariesRouter);
     this.express.use(config.app.apiBase, Routes.SbmsBookingsRouter);
     this.express.use(config.app.apiBase, Routes.SbmsShowcaseRouter);
     this.express.use(config.app.apiBase, Routes.SbmsSupportRouter);

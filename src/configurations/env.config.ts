@@ -193,6 +193,22 @@ function buildConfig() {
       ),
     },
 
+    ai: {
+      /**
+       * Cloudflare Workers AI (REST). The model is configurable so a deprecated
+       * or plan-restricted model can be swapped with an env change only.
+       * 10,000 free neurons/day reset at 00:00 UTC.
+       */
+      cfAccountId: str('CF_ACCOUNT_ID', ''),
+      cfApiToken: str('CF_API_TOKEN', ''),
+      cfModel: str('CF_AI_MODEL', '@cf/meta/llama-3.2-3b-instruct'),
+      /** Hard timeout for a single inference call. */
+      timeoutMs: num('CF_AI_TIMEOUT_MS', 25000),
+      /** Input guardrails: newest N reviews, and a character budget. */
+      maxReviews: num('CF_AI_MAX_REVIEWS', 40),
+      maxReviewChars: num('CF_AI_MAX_REVIEW_CHARS', 3000),
+    },
+
     smtp: {
       host: str('SMTP_HOST', ''),
       port: num('SMTP_PORT', 587),

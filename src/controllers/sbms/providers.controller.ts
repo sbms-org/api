@@ -31,6 +31,20 @@ const ProvidersController = {
     } catch (err) { return next(err); }
   },
 
+  async getReviews(req: Request, res: Response, next: NextFunction) {
+    try {
+      return SbmsApiResponse.success(
+        req,
+        res,
+        await ProvidersService.getProviderReviews(
+          String(req.params.id),
+          queryString(req.query.limit) ? Number(req.query.limit) : undefined,
+          queryString(req.query.offset) ? Number(req.query.offset) : undefined,
+        ),
+      );
+    } catch (err) { return next(err); }
+  },
+
   async getMyProfile(req: Request, res: Response, next: NextFunction) {
     try {
       return SbmsApiResponse.success(

@@ -7,6 +7,7 @@
 import { v4 as uuidv4 } from 'uuid';
 import { dataSource } from '../../configurations/db.config';
 import { notifyPlatformStaff } from './notifications.service';
+import { getPublicProviderReviews } from './reviewSummaries.service';
 
 function makeError(msg: string, status: number, errorCode: string): Error & { status: number; errorCode: string } {
   const e = new Error(msg) as Error & { status: number; errorCode: string };
@@ -67,13 +68,33 @@ export async function searchProviders(filters: {
 }
 
 export async function getProviderProfile(id: string): Promise<unknown> {
-  const rows = await dataSource.query('SELECT * FROM provider_profiles WHERE id = ? LIMIT 1', [id]);
+  const rows = await dataSource.query(
+    `SELECT pp.*, u.avatar_url
+       FROM provider_profiles pp
+       JOIN users u ON u.id = pp.user_id
+      WHERE pp.id = ? LIMIT 1`,
+    [id],
+  );
   if (!rows?.length) throw makeError('Provider not found', 404, 'PROVIDER_NOT_FOUND');
   const profile = rows[0] as Record<string, unknown>;
   // BR-04: public profile carries a coarse location only.
   if (profile.home_lat != null) profile.home_lat = Math.round(Number(profile.home_lat) * 100) / 100;
   if (profile.home_lng != null) profile.home_lng = Math.round(Number(profile.home_lng) * 100) / 100;
   return profile;
+}
+
+export async function getProviderReviews(
+  id: string,
+  limit?: number,
+  offset?: number,
+): Promise<{
+  items: unknown[];
+  total: number;
+  limit: number;
+  offset: number;
+  has_more: boolean;
+}> {
+  return getPublicProviderReviews(id, { limit, offset });
 }
 
 export async function getMyProviderProfile(userId: string): Promise<unknown | null> {
