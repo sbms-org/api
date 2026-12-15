@@ -354,7 +354,7 @@ export async function suspendAccount(
       [uuidv4(), viewer.id, userId, JSON.stringify({ reason })],
     );
   });
-  await suspendUser(userId);
+  await suspendUser(viewer, userId);
 
   // `security` bypasses quiet hours; a suspension must reach the account.
   void createNotification({
@@ -380,7 +380,7 @@ export async function unsuspendAccount(
      WHERE user_id = ? AND lifted_at IS NULL`,
     [viewer.id, userId],
   );
-  await unsuspendUser(userId);
+  await unsuspendUser(viewer, userId);
 
   void createNotification({
     userId,

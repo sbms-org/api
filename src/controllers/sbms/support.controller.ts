@@ -94,6 +94,32 @@ const SupportController = {
     } catch (err) { return next(err); }
   },
 
+  async updateMessage(req: Request, res: Response, next: NextFunction) {
+    try {
+      return SbmsApiResponse.success(
+        req,
+        res,
+        await SupportService.updateIssueMessage(
+          String(req.params.issueId),
+          String(req.params.messageId),
+          viewer(req),
+          req.body.content,
+        ),
+      );
+    } catch (err) { return next(err); }
+  },
+
+  async deleteMessage(req: Request, res: Response, next: NextFunction) {
+    try {
+      await SupportService.deleteIssueMessage(
+        String(req.params.issueId),
+        String(req.params.messageId),
+        viewer(req),
+      );
+      return SbmsApiResponse.success(req, res, null, 204);
+    } catch (err) { return next(err); }
+  },
+
   async resolve(req: Request, res: Response, next: NextFunction) {
     try {
       return SbmsApiResponse.success(

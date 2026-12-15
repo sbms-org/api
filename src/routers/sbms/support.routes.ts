@@ -43,6 +43,17 @@ router.post(
   ]),
   SupportController.postMessage,
 );
+router.patch(
+  '/issues/:issueId/messages/:messageId',
+  sbmsAuth,
+  sbmsValidate([body('content').isString().trim().isLength({ min: 1, max: 8000 })]),
+  SupportController.updateMessage,
+);
+router.delete(
+  '/issues/:issueId/messages/:messageId',
+  sbmsAuth,
+  SupportController.deleteMessage,
+);
 router.post(
   '/issues/:issueId/resolve',
   ...handler,

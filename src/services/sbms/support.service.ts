@@ -30,8 +30,11 @@ function staffRole(viewer: BookingViewer): string {
 
 async function loadIssue(manager: QueryManager, issueId: string): Promise<Record<string, any>> {
   const rows = await manager.query(
-    `SELECT i.*, b.client_id, b.provider_user_id, b.assigned_staff_id, b.broker_id, b.company_id
-     FROM issues i LEFT JOIN bookings b ON b.id = i.booking_id
+    `SELECT i.*, b.client_id, b.provider_user_id, b.assigned_staff_id, b.broker_id,
+            b.company_id, u.full_name AS reporter_name
+     FROM issues i
+     LEFT JOIN bookings b ON b.id = i.booking_id
+     LEFT JOIN users u ON u.id = i.reporter_id
      WHERE i.id = ? LIMIT 1`,
     [issueId],
   );
@@ -164,9 +167,27 @@ export async function listIssues(
   const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
   const rows = await dataSource.query(
     `SELECT i.id, i.reporter_id, i.booking_id, i.type, i.title, i.status, i.priority,
-            i.assigned_to, i.due_at, i.created_at, i.updated_at
-     FROM issues i ${where}
-     ORDER BY i.created_at DESC LIMIT ?`,
+            i.assigned_to, i.due_at, i.created_at, i.updated_at,
+            u.full_name AS reporter_name,
+            (SELECT m.id FROM issue_messages m
+              WHERE m.issue_id = i.id AND m.is_internal = 0
+              ORDER BY m.created_at DESC LIMIT 1) AS last_message_id,
+            (SELECT m.content FROM issue_messages m
+              WHERE m.issue_id = i.id AND m.is_internal = 0
+              ORDER BY m.created_at DESC LIMIT 1) AS last_message_preview,
+            (SELECT m.created_at FROM issue_messages m
+              WHERE m.issue_id = i.id AND m.is_internal = 0
+              ORDER BY m.created_at DESC LIMIT 1) AS last_message_at,
+            (SELECT COUNT(*) FROM issue_messages m
+              WHERE m.issue_id = i.id AND m.is_internal = 0) AS message_count
+     FROM issues i
+     LEFT JOIN users u ON u.id = i.reporter_id
+     ${where}
+     ORDER BY COALESCE(
+       (SELECT MAX(m.created_at) FROM issue_messages m WHERE m.issue_id = i.id),
+       i.created_at
+     ) DESC
+     LIMIT ?`,
     [...params, limit + 1],
   );
   const page = rows.slice(0, limit);
@@ -182,10 +203,13 @@ export async function getIssue(issueId: string, viewer: BookingViewer): Promise<
     throw sbmsError('Issue not found', 404, 'ISSUE_NOT_FOUND');
   }
   const messages = await dataSource.query(
-    `SELECT id, sender_id, content, is_internal, created_at
-     FROM issue_messages WHERE issue_id = ?
-       AND (is_internal = 0 OR ? = 1)
-     ORDER BY created_at ASC`,
+    `SELECT m.id, m.sender_id, u.full_name AS sender_name, m.content,
+            m.is_internal, m.created_at
+     FROM issue_messages m
+     LEFT JOIN users u ON u.id = m.sender_id
+     WHERE m.issue_id = ?
+       AND (m.is_internal = 0 OR ? = 1)
+     ORDER BY m.created_at ASC`,
     [issueId, isPlatform(viewer) ? 1 : 0],
   );
   return { ...issue, messages };
@@ -261,10 +285,13 @@ export async function listIssueMessages(
     throw sbmsError('Issue not found', 404, 'ISSUE_NOT_FOUND');
   }
   return dataSource.query(
-    `SELECT id, sender_id, content, is_internal, created_at
-     FROM issue_messages WHERE issue_id = ?
-       AND (is_internal = 0 OR ? = 1)
-     ORDER BY created_at ASC`,
+    `SELECT m.id, m.sender_id, u.full_name AS sender_name, m.content,
+            m.is_internal, m.created_at
+     FROM issue_messages m
+     LEFT JOIN users u ON u.id = m.sender_id
+     WHERE m.issue_id = ?
+       AND (m.is_internal = 0 OR ? = 1)
+     ORDER BY m.created_at ASC`,
     [issueId, isPlatform(viewer) ? 1 : 0],
   );
 }
@@ -330,6 +357,65 @@ export async function postIssueMessage(
   }
 
   return rows[0];
+}
+
+export async function updateIssueMessage(
+  issueId: string,
+  messageId: string,
+  viewer: BookingViewer,
+  content: string,
+): Promise<unknown> {
+  const issue = await loadIssue(dataSource, issueId);
+  if (!(await canViewIssue(issue, viewer))) {
+    throw sbmsError('Issue not found', 404, 'ISSUE_NOT_FOUND');
+  }
+  if (!content?.trim()) throw sbmsError('content is required', 400, 'VALIDATION_FAILED');
+
+  const rows = await dataSource.query(
+    'SELECT id, sender_id, is_internal FROM issue_messages WHERE id = ? AND issue_id = ? LIMIT 1',
+    [messageId, issueId],
+  );
+  if (!rows.length) throw sbmsError('Message not found', 404, 'MESSAGE_NOT_FOUND');
+  const message = rows[0];
+  if (message.sender_id !== viewer.id && !isPlatform(viewer)) {
+    throw sbmsError('Forbidden', 403, 'FORBIDDEN');
+  }
+
+  await dataSource.query(
+    'UPDATE issue_messages SET content = ? WHERE id = ?',
+    [content.trim(), messageId],
+  );
+  const updated = await dataSource.query(
+    `SELECT m.id, m.issue_id, m.sender_id, u.full_name AS sender_name, m.content,
+            m.is_internal, m.created_at
+     FROM issue_messages m
+     LEFT JOIN users u ON u.id = m.sender_id
+     WHERE m.id = ?`,
+    [messageId],
+  );
+  return updated[0];
+}
+
+export async function deleteIssueMessage(
+  issueId: string,
+  messageId: string,
+  viewer: BookingViewer,
+): Promise<void> {
+  const issue = await loadIssue(dataSource, issueId);
+  if (!(await canViewIssue(issue, viewer))) {
+    throw sbmsError('Issue not found', 404, 'ISSUE_NOT_FOUND');
+  }
+
+  const rows = await dataSource.query(
+    'SELECT id, sender_id FROM issue_messages WHERE id = ? AND issue_id = ? LIMIT 1',
+    [messageId, issueId],
+  );
+  if (!rows.length) throw sbmsError('Message not found', 404, 'MESSAGE_NOT_FOUND');
+  if (rows[0].sender_id !== viewer.id && !isPlatform(viewer)) {
+    throw sbmsError('Forbidden', 403, 'FORBIDDEN');
+  }
+
+  await dataSource.query('DELETE FROM issue_messages WHERE id = ?', [messageId]);
 }
 
 export async function resolveIssue(
