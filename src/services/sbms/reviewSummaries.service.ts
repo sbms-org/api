@@ -4,23 +4,28 @@
  * Provider review listing plus the AI summary cache and job runner.
  *
  * Rules:
- *  - GET paths never call Cloudflare; they only read the cache and compute a
- *    staleness flag from the current review hash.
+ *  - GET paths never call an AI provider; they only read the cache and
+ *    compute a staleness flag from the current review hash.
  *  - Create generates only when no cached summary exists.
  *  - Update regenerates only when the review hash changed, unless force=true.
  *  - Concurrent requests for the same provider share one in-flight job.
  *  - Batch jobs run in small chunks and report per-provider outcomes.
+ *  - Generation goes through reviewSummarizerRouter (ai_model first,
+ *    Cloudflare Workers AI fallback). Source, fallback flag and model version
+ *    are persisted alongside the summary text.
  */
 
-import { config } from '../../configurations/env.config';
 import { dataSource } from '../../configurations/db.config';
 import { sbmsError } from '../../utils/sbms-errors';
 import {
   ReviewInput,
   computeReviewsHash,
-  isReviewSummarizerConfigured,
-  summarizeReviewsWithCloudflare,
 } from './reviewSummarizer.service';
+import {
+  SummarySource,
+  isAnyReviewSummarizerConfigured,
+  summarizeProviderReviews,
+} from './reviewSummarizerRouter.service';
 
 export interface SummaryRow {
   provider_id: string;
@@ -28,15 +33,34 @@ export interface SummaryRow {
   review_count: number;
   summary_text: string;
   model_used: string;
+  summary_source?: SummarySource | string;
+  fallback_used?: number | boolean;
   created_at?: string | Date;
   updated_at?: string | Date;
   display_name?: string;
   avg_rating?: string | number;
+  /** Present on API responses: ai_model or workers_ai. */
+  source?: SummarySource;
+  /** Present on API responses: true when Workers AI fallback was used. */
+  fallbackUsed?: boolean;
+  /** Present on API responses: equals model_used. */
+  modelVersion?: string;
 }
 
 export interface SummaryJobResult {
   status: 'created' | 'updated' | 'skipped' | 'no_reviews';
   data?: SummaryRow;
+}
+
+function presentSummaryRow(row: SummaryRow): SummaryRow {
+  const source: SummarySource =
+    row.summary_source === 'ai_model' ? 'ai_model' : 'workers_ai';
+  return {
+    ...row,
+    source,
+    fallbackUsed: Boolean(Number(row.fallback_used ?? 0)),
+    modelVersion: row.model_used,
+  };
 }
 
 interface ProviderRow {
@@ -73,7 +97,7 @@ async function getReviewInputs(providerId: string): Promise<ReviewInput[]> {
 async function getCachedSummary(providerId: string): Promise<SummaryRow | null> {
   const rows = await dataSource.query(
     `SELECT provider_id, reviews_hash, review_count, summary_text, model_used,
-            created_at, updated_at
+            summary_source, fallback_used, created_at, updated_at
        FROM provider_review_summaries WHERE provider_id = ? LIMIT 1`,
     [providerId],
   );
@@ -139,7 +163,7 @@ export async function getProviderReviewSummary(providerId: string): Promise<Summ
     && computeReviewsHash(reviews) !== cached.reviews_hash;
 
   return {
-    ...cached,
+    ...presentSummaryRow(cached),
     is_stale: isStale,
     current_review_count: reviews.length,
   };
@@ -154,9 +178,10 @@ export async function listProviderReviewSummaries(
   const safeLimit = Math.min(Math.max(1, Number(limit) || 20), 100);
   const offset = (safePage - 1) * safeLimit;
 
-  const items = await dataSource.query(
+  const rows = await dataSource.query(
     `SELECT s.provider_id, s.reviews_hash, s.review_count, s.summary_text,
-            s.model_used, s.created_at, s.updated_at,
+            s.model_used, s.summary_source, s.fallback_used,
+            s.created_at, s.updated_at,
             pp.display_name, pp.avg_rating
        FROM provider_review_summaries s
        JOIN provider_profiles pp ON pp.id = s.provider_id
@@ -164,6 +189,7 @@ export async function listProviderReviewSummaries(
       LIMIT ? OFFSET ?`,
     [safeLimit, offset],
   ) as SummaryRow[];
+  const items = rows.map(presentSummaryRow);
 
   const countRows = await dataSource.query(
     'SELECT COUNT(*) AS total FROM provider_review_summaries',
@@ -191,7 +217,7 @@ async function runJobInternal(
   const cached = await getCachedSummary(providerId);
 
   if (options.mode === 'create' && cached) {
-    return { status: 'skipped', data: cached };
+    return { status: 'skipped', data: presentSummaryRow(cached) };
   }
   if (
     options.mode === 'update'
@@ -199,9 +225,9 @@ async function runJobInternal(
     && cached.reviews_hash === currentHash
     && !options.force
   ) {
-    return { status: 'skipped', data: cached };
+    return { status: 'skipped', data: presentSummaryRow(cached) };
   }
-  if (!isReviewSummarizerConfigured()) {
+  if (!isAnyReviewSummarizerConfigured()) {
     throw sbmsError(
       'AI review summaries are not configured yet',
       503,
@@ -209,29 +235,40 @@ async function runJobInternal(
     );
   }
 
-  const summaryText = await summarizeReviewsWithCloudflare(
+  const routed = await summarizeProviderReviews(
+    providerId,
     provider.display_name,
     reviews,
-    config.ai.cfModel,
   );
 
   await dataSource.query(
     `INSERT INTO provider_review_summaries
-       (provider_id, reviews_hash, review_count, summary_text, model_used)
-     VALUES (?, ?, ?, ?, ?)
+       (provider_id, reviews_hash, review_count, summary_text, model_used,
+        summary_source, fallback_used)
+     VALUES (?, ?, ?, ?, ?, ?, ?)
      ON DUPLICATE KEY UPDATE
        reviews_hash = VALUES(reviews_hash),
        review_count = VALUES(review_count),
        summary_text = VALUES(summary_text),
        model_used = VALUES(model_used),
+       summary_source = VALUES(summary_source),
+       fallback_used = VALUES(fallback_used),
        updated_at = CURRENT_TIMESTAMP(3)`,
-    [providerId, currentHash, reviews.length, summaryText, config.ai.cfModel],
+    [
+      providerId,
+      currentHash,
+      reviews.length,
+      routed.summary,
+      routed.modelVersion,
+      routed.source,
+      routed.fallbackUsed ? 1 : 0,
+    ],
   );
 
   const saved = await getCachedSummary(providerId);
   return {
     status: cached ? 'updated' : 'created',
-    data: saved ?? undefined,
+    data: saved ? presentSummaryRow(saved) : undefined,
   };
 }
 
@@ -258,7 +295,14 @@ export async function runSummaryJob(
 
 export interface BatchSummaryReport {
   total: number;
-  succeeded: Array<{ providerId: string; status: SummaryJobResult['status']; summary?: SummaryRow }>;
+  succeeded: Array<{
+    providerId: string;
+    status: SummaryJobResult['status'];
+    summary?: SummaryRow;
+    source?: SummarySource;
+    fallbackUsed?: boolean;
+    modelVersion?: string;
+  }>;
   failed: Array<{ providerId: string; error: string }>;
 }
 
@@ -296,6 +340,9 @@ export async function runBatchSummaryJobs(
           providerId,
           status: result.value.status,
           summary: result.value.data,
+          source: result.value.data?.source,
+          fallbackUsed: result.value.data?.fallbackUsed,
+          modelVersion: result.value.data?.modelVersion,
         });
       } else {
         failed.push({

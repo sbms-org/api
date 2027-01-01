@@ -15,7 +15,7 @@ import { BookingViewer, notifyBookingParties } from './bookings.service';
 import { createNotification } from './notifications.service';
 import { createIssue } from './support.service';
 import { recomputeProviderBookingStats, recomputeProviderRatingStats } from './providers.service';
-import { isReviewSummarizerConfigured } from './reviewSummarizer.service';
+import { isAnyReviewSummarizerConfigured } from './reviewSummarizerRouter.service';
 import { runSummaryJob } from './reviewSummaries.service';
 
 interface QueryManager {
@@ -815,7 +815,7 @@ export async function createBookingReview(
 
   // Refresh the cached AI summary in the background; a failed inference must
   // never fail the review that was just submitted.
-  if (isReviewSummarizerConfigured()) {
+  if (isAnyReviewSummarizerConfigured()) {
     void runSummaryJob(providerProfileId, { mode: 'update' }).catch(() => undefined);
   }
 
