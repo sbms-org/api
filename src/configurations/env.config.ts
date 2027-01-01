@@ -207,6 +207,21 @@ function buildConfig() {
       /** Input guardrails: newest N reviews, and a character budget. */
       maxReviews: num('CF_AI_MAX_REVIEWS', 40),
       maxReviewChars: num('CF_AI_MAX_REVIEW_CHARS', 3000),
+
+      /**
+       * Self-hosted review summarizer (`ai_model/`). Tried first when enabled
+       * and configured; Cloudflare Workers AI above remains the fallback.
+       * Health checks are cached for AI_MODEL_HEALTH_TTL_MS, inference is
+       * bounded by AI_MODEL_TIMEOUT_MS, and repeated failures open a
+       * cooldown circuit for AI_MODEL_COOLDOWN_MS.
+       */
+      aiModelEnabled: bool('AI_MODEL_ENABLED', true),
+      aiModelUrl: str('AI_MODEL_URL', '').replace(/\/+$/, ''),
+      aiModelApiKey: str('AI_MODEL_API_KEY', ''),
+      aiModelTimeoutMs: num('AI_MODEL_TIMEOUT_MS', 12000),
+      aiModelHealthTtlMs: num('AI_MODEL_HEALTH_TTL_MS', 30000),
+      aiModelFailureThreshold: num('AI_MODEL_FAILURE_THRESHOLD', 3),
+      aiModelCooldownMs: num('AI_MODEL_COOLDOWN_MS', 60000),
     },
 
     smtp: {

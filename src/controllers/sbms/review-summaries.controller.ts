@@ -78,6 +78,9 @@ const ReviewSummariesController = {
       return SbmsApiResponse.success(req, res, {
         status: result.status,
         summary: result.data,
+        source: result.data?.source,
+        fallbackUsed: result.data?.fallbackUsed,
+        modelVersion: result.data?.modelVersion,
       });
     } catch (err) { return next(err); }
   },
